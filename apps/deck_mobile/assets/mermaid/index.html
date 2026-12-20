@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <style>
+    html, body { margin: 0; padding: 0; }
+    body { padding: 12px; width: max-content; font-family: -apple-system, sans-serif; }
+    #diagram, svg { display: block; }
+  </style>
+  <script src="mermaid.min.js"></script>
+</head>
+<body>
+  <div id="diagram"></div>
+  <script>
+    window.drawDiagram = async (source, dark) => {
+      document.body.style.background = dark ? '#202522' : '#ffffff';
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        suppressErrorRendering: true,
+        maxTextSize: 100000,
+        maxEdges: 1000,
+        secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering'],
+        theme: dark ? 'dark' : 'default',
+        fontFamily: '-apple-system, sans-serif',
+        flowchart: { useMaxWidth: false, htmlLabels: true },
+        sequence: { useMaxWidth: false },
+      });
+      const { svg } = await mermaid.render('deck-diagram', source);
+      const container = document.getElementById('diagram');
+      container.innerHTML = svg;
+      await document.fonts.ready;
+      const element = container.querySelector('svg');
+      const box = element.viewBox.baseVal;
+      if (!(box.width > 0 && box.height > 0)) throw new Error('Empty diagram');
+      element.setAttribute('width', box.width);
+      element.setAttribute('height', box.height);
+      element.style.maxWidth = 'none';
+      // Flush layout directly: offscreen WebKit does not deliver animation frames.
+      element.getBoundingClientRect();
+      return { width: Math.ceil(box.width + 24), height: Math.ceil(box.height + 24) };
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  app:
+    name: App (analyze and test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The app requires Dart ^3.10.0, so any current stable Flutter (3.38+) works.
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.1
+          cache: true
+
+      - name: Install dependencies
+        working-directory: apps/deck_mobile
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: apps/deck_mobile
+        run: flutter analyze
+
+      - name: Test
+        working-directory: apps/deck_mobile
+        run: flutter test
+
+  core:
+    name: Core package (analyze and test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.1
+          cache: true
+
+      - name: Install dependencies
+        working-directory: packages/deck_remote_core
+        run: dart pub get
+
+      - name: Analyze
+        working-directory: packages/deck_remote_core
+        run: dart analyze
+
+      - name: Test
+        working-directory: packages/deck_remote_core
+        run: dart test
