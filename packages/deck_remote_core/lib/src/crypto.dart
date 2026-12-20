@@ -80,3 +80,17 @@ Future<Object?> decryptJson(
   );
   return jsonDecode(utf8.decode(cleartext));
 }
+
+// Protocol v2 (replay protection). Must match src/shared/remote-crypto.js on
+// the desktop.
+const int remoteProtocolVersion = 2;
+
+/// Fresh random nonce: 24 random bytes as base64url without padding (32 chars).
+String randomNonce() =>
+    base64UrlNoPadding(List<int>.generate(24, (_) => _random.nextInt(256)));
+
+String sessionContext(
+  String deviceId,
+  String phoneNonce,
+  String desktopNonce,
+) => 'session:$deviceId:$phoneNonce:$desktopNonce';

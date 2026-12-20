@@ -5,6 +5,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'crypto.dart';
 import 'models.dart';
+import 'replay_window.dart';
 import 'transport_chunks.dart';
 
 typedef JsonMap = Map<String, Object?>;
@@ -53,6 +54,12 @@ class DeckRemoteClient {
   String _pairUserAgent = 'HelmdeckMobile Flutter';
   int _rpcSeq = 0;
   int _socketGeneration = 0;
+  // Per-socket protocol v2 session; reset whenever the socket opens or closes.
+  String? _phoneNonce;
+  String? _sessionContext;
+  int _outSeq = 0;
+  RemoteReplayWindow? _inbound;
+  RemoteCredentials? _pairedCredentials;
   Completer<void>? _connectedCompleter;
   bool connected = false;
 
@@ -425,12 +432,16 @@ class DeckRemoteClient {
     final socket = _socket;
     if (socket == null) throw StateError('Helmdeck Remote socket is not open');
 
+    final context = _sessionContext;
+    if (context == null) throw StateError('Helmdeck Remote is not connected');
+
     final id = 'r${++_rpcSeq}';
-    final cipher = await encryptJson(
-      creds.deviceSecret,
-      'device:${creds.deviceId}',
-      {'id': id, 'method': method, 'params': params},
-    );
+    final cipher = await encryptJson(creds.deviceSecret, context, {
+      'id': id,
+      'method': method,
+      'params': params,
+      'seq': ++_outSeq,
+    });
     final completer = Completer<Object?>();
     _rpc[id] = completer;
     final frameCount = _sendRaw({
@@ -457,6 +468,7 @@ class DeckRemoteClient {
 
   Future<void> _closeSocket({required bool emitState}) async {
     connected = false;
+    _resetSession();
     _socketGeneration += 1;
     final socket = _socket;
     _socket = null;
@@ -477,6 +489,14 @@ class DeckRemoteClient {
         const RemoteConnectionState(RemoteConnectionPhase.disconnected),
       );
     }
+  }
+
+  void _resetSession() {
+    _phoneNonce = null;
+    _sessionContext = null;
+    _outSeq = 0;
+    _inbound = null;
+    _pairedCredentials = null;
   }
 
   final StreamController<RemoteCredentials> _credentialController =
@@ -502,11 +522,15 @@ class DeckRemoteClient {
       },
       onDone: () {
         if (generation == _socketGeneration) {
+          _resetSession();
           _connectionFailed(StateError('Remote disconnected'));
         }
       },
       onError: (Object error) {
-        if (generation == _socketGeneration) _connectionFailed(error);
+        if (generation == _socketGeneration) {
+          _resetSession();
+          _connectionFailed(error);
+        }
       },
     );
     _sendRaw({'type': 'phone:hello', 'desktopId': desktopId});
@@ -582,18 +606,24 @@ class DeckRemoteClient {
         'cipher': cipher.toJson(),
       });
     } else if (creds != null) {
-      final cipher = await encryptJson(
-        creds.deviceSecret,
-        'device:${creds.deviceId}',
-        {'userAgent': _pairUserAgent},
-      );
-      _sendRaw({
-        'type': 'phone:connect',
-        'desktopId': creds.desktopId,
-        'deviceId': creds.deviceId,
-        'cipher': cipher.toJson(),
-      });
+      await _sendConnect(creds);
     }
+  }
+
+  Future<void> _sendConnect(RemoteCredentials creds) async {
+    final nonce = randomNonce();
+    _phoneNonce = nonce;
+    final cipher = await encryptJson(
+      creds.deviceSecret,
+      'device:${creds.deviceId}',
+      {'userAgent': _pairUserAgent, 'v': remoteProtocolVersion, 'nonce': nonce},
+    );
+    _sendRaw({
+      'type': 'phone:connect',
+      'desktopId': creds.desktopId,
+      'deviceId': creds.deviceId,
+      'cipher': cipher.toJson(),
+    });
   }
 
   int _sendRaw(JsonMap message) {
@@ -632,31 +662,13 @@ class DeckRemoteClient {
     );
     _credentials = credentials;
     _activePair = null;
-    connected = true;
-    final completer = _connectedCompleter;
-    if (completer != null && !completer.isCompleted) completer.complete();
-    _connectionStates.add(
-      const RemoteConnectionState(RemoteConnectionPhase.connected),
-    );
-    _credentialController.add(credentials);
+    // The desktop opens no session on pairing; open it with phone:connect and
+    // report the credentials once desktop:connected arrives.
+    _pairedCredentials = credentials;
+    await _sendConnect(credentials);
   }
 
   Future<void> _handleConnected(JsonMap message) async {
-    final creds = _credentials;
-    if (creds == null) return;
-    final box = EncryptedBox.fromJson(
-      (message['cipher'] as Map).cast<String, Object?>(),
-    );
-    await decryptJson(creds.deviceSecret, 'device:${creds.deviceId}', box);
-    connected = true;
-    final completer = _connectedCompleter;
-    if (completer != null && !completer.isCompleted) completer.complete();
-    _connectionStates.add(
-      const RemoteConnectionState(RemoteConnectionPhase.connected),
-    );
-  }
-
-  Future<void> _handleRpcResult(JsonMap message) async {
     final creds = _credentials;
     if (creds == null) return;
     final box = EncryptedBox.fromJson(
@@ -666,6 +678,43 @@ class DeckRemoteClient {
         (await decryptJson(creds.deviceSecret, 'device:${creds.deviceId}', box)
                 as Map)
             .cast<String, Object?>();
+    final phoneNonce = _phoneNonce;
+    final desktopNonce = payload['nonce'];
+    if (payload['v'] != remoteProtocolVersion ||
+        phoneNonce == null ||
+        payload['phoneNonce'] != phoneNonce ||
+        desktopNonce is! String ||
+        desktopNonce.isEmpty) {
+      return;
+    }
+    _phoneNonce = null;
+    _sessionContext = sessionContext(creds.deviceId, phoneNonce, desktopNonce);
+    _outSeq = 0;
+    _inbound = RemoteReplayWindow();
+    connected = true;
+    final completer = _connectedCompleter;
+    if (completer != null && !completer.isCompleted) completer.complete();
+    _connectionStates.add(
+      const RemoteConnectionState(RemoteConnectionPhase.connected),
+    );
+    final paired = _pairedCredentials;
+    if (paired != null) {
+      _pairedCredentials = null;
+      _credentialController.add(paired);
+    }
+  }
+
+  Future<void> _handleRpcResult(JsonMap message) async {
+    final creds = _credentials;
+    final context = _sessionContext;
+    final inbound = _inbound;
+    if (creds == null || context == null || inbound == null) return;
+    final box = EncryptedBox.fromJson(
+      (message['cipher'] as Map).cast<String, Object?>(),
+    );
+    final payload = (await decryptJson(creds.deviceSecret, context, box) as Map)
+        .cast<String, Object?>();
+    if (!inbound.accept(payload['seq'])) return;
     final id = payload['id'] as String?;
     final pending = id == null ? null : _rpc.remove(id);
     if (pending == null || pending.isCompleted) return;
@@ -679,14 +728,15 @@ class DeckRemoteClient {
 
   Future<void> _handleDesktopEvent(JsonMap message) async {
     final creds = _credentials;
-    if (creds == null) return;
+    final context = _sessionContext;
+    final inbound = _inbound;
+    if (creds == null || context == null || inbound == null) return;
     final box = EncryptedBox.fromJson(
       (message['cipher'] as Map).cast<String, Object?>(),
     );
-    final payload =
-        (await decryptJson(creds.deviceSecret, 'device:${creds.deviceId}', box)
-                as Map)
-            .cast<String, Object?>();
+    final payload = (await decryptJson(creds.deviceSecret, context, box) as Map)
+        .cast<String, Object?>();
+    if (!inbound.accept(payload['seq'])) return;
     _events.add(
       RemoteEvent(
         projectId: payload['projectId'] as String? ?? '',
