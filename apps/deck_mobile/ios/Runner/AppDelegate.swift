@@ -91,7 +91,7 @@ final class DeckContentBridge: NSObject, QLPreviewControllerDataSource, QLPrevie
         }
       }
     case "previewHtml":
-      guard let html = args["html"] as? String, !html.isEmpty, html.utf8.count <= 8 * 1024 * 1024,
+      guard let html = args["html"] as? String, !html.isEmpty, html.utf8.count <= 20 * 1024 * 1024,
             let host = presenter() else {
         result(FlutterError(code: "invalid_html", message: "Could not open the page preview.", details: nil))
         return

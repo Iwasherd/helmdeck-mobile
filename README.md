@@ -103,7 +103,7 @@ See [docs/transport.md](docs/transport.md) for the transport and reliability des
 - Tap a Markdown link or web address to open it; web pages open in the in-app
   browser. Project files open from the computer that sent the message, including
   relative paths, absolute project paths, and `file://` links. Files must be inside
-  the selected project and at most 8 MB.
+  the selected project and at most 8 MB (20 MB for HTML pages).
 - Agents can deliver files with `[Report](output/report.pdf)`,
   `![Chart](output/chart.png)`, `[Video](output/clip.mp4)`, or
   `[Preview](output/report.html)`. They appear as tappable attachments. HTML pages

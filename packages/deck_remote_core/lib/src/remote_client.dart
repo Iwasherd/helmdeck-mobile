@@ -450,7 +450,8 @@ class DeckRemoteClient {
       'deviceId': creds.deviceId,
       'cipher': cipher.toJson(),
     });
-    final timeout = frameCount > 1
+    // A file response can be many megabytes even when its request is small.
+    final timeout = frameCount > 1 || method == 'fs.read'
         ? const Duration(minutes: 2)
         : const Duration(seconds: 30);
     return completer.future.timeout(
