@@ -19,6 +19,8 @@ end-to-end encrypted relay protocol and does not embed the desktop web UI.
   at the same time.
 - **Chat with agents** per project: send messages and images, interrupt a running
   turn, answer agent questions, and switch between Codex and Claude Code.
+- **Attachments of any size**: photos, videos, and files. Large ones upload in parts,
+  continue after a lost connection, and reach the agent as project files.
 - **Model picker** backed by the selected computer's live model catalog.
 - **Rich messages**: Markdown, tappable links, text selection, copy as text or
   Markdown, and per-block copy buttons for code.

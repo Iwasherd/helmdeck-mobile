@@ -50,7 +50,7 @@ class ChatFileSource {
   Future<void> download(
     String path,
     File target, {
-    RemoteDownloadProgress? onProgress,
+    RemoteTransferProgress? onProgress,
     bool Function()? isCancelled,
   }) => computer.client.downloadFile(
     project.id,

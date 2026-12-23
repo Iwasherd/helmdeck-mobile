@@ -5,8 +5,10 @@ import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
-const maxQueuedAttachmentBytes = 8 * 1024 * 1024;
-const maxQueuedAttachmentsBytes = 15 * 1024 * 1024;
+// Attachments within these sizes travel inside the chat message, so the agent
+// sees images directly. Larger ones upload in parts and arrive as files.
+const maxInlineAttachmentBytes = 8 * 1024 * 1024;
+const maxInlineAttachmentsBytes = 15 * 1024 * 1024;
 
 enum OutboxStatus { queued, sending, failed }
 
@@ -170,18 +172,6 @@ class OutboxStore {
     required String text,
     required List<AttachmentDraft> attachments,
   }) async {
-    final attachmentBytes = attachments.fold<int>(
-      0,
-      (total, attachment) => total + attachment.size,
-    );
-    if (attachments.any(
-      (attachment) => attachment.size > maxQueuedAttachmentBytes,
-    )) {
-      throw StateError('An attachment is larger than 8 MB');
-    }
-    if (attachmentBytes > maxQueuedAttachmentsBytes) {
-      throw StateError('Attachments are larger than 15 MB in total');
-    }
     final id = _newId();
     final root = await _directory();
     final attachmentDir = Directory('${root.path}/attachments/$id');
@@ -190,7 +180,8 @@ class OutboxStore {
 
     for (var index = 0; index < attachments.length; index += 1) {
       final draft = attachments[index];
-      final name = _safeName(draft.name, index);
+      var name = _safeName(draft.name, index);
+      if (stored.any((item) => item.name == name)) name = '${index + 1}-$name';
       final relativePath = 'attachments/$id/$name';
       final destination = File('${root.path}/$relativePath');
       if (draft.bytes != null) {
@@ -230,21 +221,32 @@ class OutboxStore {
     return message;
   }
 
+  /// Builds the attachment rows of a chat message and calls [upload] for each
+  /// file that is too large to travel inside it.
   Future<List<Map<String, Object?>>> rpcAttachments(
-    QueuedMessage message,
-  ) async {
+    QueuedMessage message, {
+    required Future<void> Function(QueuedAttachment attachment, File file)
+    upload,
+  }) async {
     final root = await _directory();
     final result = <Map<String, Object?>>[];
+    var inlineBytes = 0;
     for (final attachment in message.attachments) {
-      final bytes = await File(
-        '${root.path}/${attachment.storagePath}',
-      ).readAsBytes();
-      result.add({
+      final file = File('${root.path}/${attachment.storagePath}');
+      final row = <String, Object?>{
         'name': attachment.name,
         'mediaType': attachment.mediaType,
-        'size': bytes.length,
-        'data': base64Encode(bytes),
-      });
+        'size': attachment.size,
+      };
+      if (attachment.size <= maxInlineAttachmentBytes &&
+          inlineBytes + attachment.size <= maxInlineAttachmentsBytes) {
+        inlineBytes += attachment.size;
+        row['data'] = base64Encode(await file.readAsBytes());
+      } else {
+        await upload(attachment, file);
+        row['uploaded'] = true;
+      }
+      result.add(row);
     }
     return result;
   }

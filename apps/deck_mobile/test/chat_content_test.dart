@@ -324,7 +324,7 @@ void main() {
             file = target..writeAsBytesSync(_movieBytes);
             cancelled = isCancelled!;
             await finish.future;
-            throw const RemoteDownloadCancelled();
+            throw const RemoteTransferCancelled();
           },
         ),
       ),
@@ -462,7 +462,7 @@ class _FilesClient extends DeckRemoteClient {
     String projectId,
     String path,
     File target, {
-    RemoteDownloadProgress? onProgress,
+    RemoteTransferProgress? onProgress,
     bool Function()? isCancelled,
     Duration retryDelay = Duration.zero,
   }) async {

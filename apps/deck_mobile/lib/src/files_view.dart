@@ -217,7 +217,7 @@ typedef RemoteFileDownload =
     Future<void> Function(
       String path,
       File target, {
-      RemoteDownloadProgress? onProgress,
+      RemoteTransferProgress? onProgress,
       bool Function()? isCancelled,
     });
 
@@ -320,7 +320,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
       }
       await _download();
       if (mounted) await openPreview();
-    } on RemoteDownloadCancelled {
+    } on RemoteTransferCancelled {
       // The user closed this screen.
     } catch (exception) {
       if (mounted) setState(() => error = _loadError(exception));
@@ -366,7 +366,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
         },
         isCancelled: () => !mounted,
       );
-      if (!mounted) throw const RemoteDownloadCancelled();
+      if (!mounted) throw const RemoteTransferCancelled();
       setState(() => downloaded = target);
     } catch (_) {
       directory.deleteSync(recursive: true);

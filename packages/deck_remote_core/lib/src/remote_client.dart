@@ -44,16 +44,26 @@ class RemoteRpcError extends StateError {
   RemoteRpcError(super.message);
 }
 
-/// The caller stopped a file download.
-class RemoteDownloadCancelled implements Exception {
-  const RemoteDownloadCancelled();
+/// The caller stopped a file download or upload.
+class RemoteTransferCancelled implements Exception {
+  const RemoteTransferCancelled();
 }
 
-typedef RemoteDownloadProgress = void Function(int received, int total);
+typedef RemoteTransferProgress = void Function(int done, int total);
 
-// Decrypting large results takes long enough to drop frames, so they use
+// Matches the part size of downloads, so one part always fits one relay frame.
+const _uploadPartBytes = 1024 * 1024;
+
+// Encrypting and decrypting large data takes long enough to drop frames, so they use
 // another isolate. Smaller payloads are faster without one.
 const _isolateDecryptChars = 256 * 1024;
+
+// A separate function, so the isolate gets only these values and not the client.
+Future<EncryptedBox> _encryptLarge(
+  String secret,
+  String context,
+  JsonMap payload,
+) => Isolate.run(() => encryptJson(secret, context, payload));
 
 Future<Object?> _decryptLarge(
   String secret,
@@ -406,7 +416,7 @@ class DeckRemoteClient {
     String projectId,
     String path,
     File target, {
-    RemoteDownloadProgress? onProgress,
+    RemoteTransferProgress? onProgress,
     bool Function()? isCancelled,
     Duration retryDelay = const Duration(seconds: 3),
   }) async {
@@ -416,27 +426,18 @@ class DeckRemoteClient {
     var stopped = false;
     void checkCancelled() {
       if (stopped || (isCancelled?.call() ?? false)) {
-        throw const RemoteDownloadCancelled();
+        throw const RemoteTransferCancelled();
       }
     }
 
     Future<_RemoteFilePart> fetch(String path, int offset) async {
-      for (var attempt = 1; ; attempt += 1) {
-        checkCancelled();
-        try {
-          final result = await rpc('fs.readChunk', {
-            'projectId': projectId,
-            'path': path,
-            'offset': offset,
-          });
-          return _RemoteFilePart.fromJson((result as Map).cast());
-        } on RemoteRpcError {
-          rethrow;
-        } catch (_) {
-          if (attempt >= 20) rethrow;
-          await Future<void>.delayed(retryDelay);
-        }
-      }
+      final result = await _transferRpc(
+        'fs.readChunk',
+        {'projectId': projectId, 'path': path, 'offset': offset},
+        checkCancelled: checkCancelled,
+        retryDelay: retryDelay,
+      );
+      return _RemoteFilePart.fromJson(result);
     }
 
     final first = await fetch(path, 0);
@@ -480,6 +481,82 @@ class DeckRemoteClient {
       await Future.wait([worker(), worker(), worker()]);
     } finally {
       await output.close();
+    }
+  }
+
+  /// Sends a large chat attachment in parts. The computer reports how much it
+  /// has, so a repeated call continues an interrupted upload.
+  Future<void> uploadAttachment(
+    String projectId,
+    String clientMessageId,
+    String name,
+    File source, {
+    RemoteTransferProgress? onProgress,
+    bool Function()? isCancelled,
+    Duration retryDelay = const Duration(seconds: 3),
+  }) async {
+    Future<int> send(int offset, Uint8List data) async {
+      final result = await _transferRpc(
+        'fs.uploadChunk',
+        {
+          'projectId': projectId,
+          'clientMessageId': clientMessageId,
+          'name': name,
+          'offset': offset,
+          'data': base64Encode(data),
+        },
+        checkCancelled: () {
+          if (isCancelled?.call() ?? false) {
+            throw const RemoteTransferCancelled();
+          }
+        },
+        retryDelay: retryDelay,
+      );
+      return (result['received']! as num).toInt();
+    }
+
+    final size = await source.length();
+    final input = await source.open();
+    try {
+      // An empty part only asks how much the computer already has.
+      var received = await send(0, Uint8List(0));
+      while (received < size) {
+        onProgress?.call(received, size);
+        await input.setPosition(received);
+        final data = await input.read(min(_uploadPartBytes, size - received));
+        final next = await send(received, data);
+        if (data.isEmpty || next != received + data.length) {
+          throw StateError('The upload of $name was interrupted. Try again.');
+        }
+        received = next;
+      }
+      if (received != size) {
+        throw StateError('The upload of $name was interrupted. Try again.');
+      }
+      onProgress?.call(size, size);
+    } finally {
+      await input.close();
+    }
+  }
+
+  /// Repeats a request while the connection is down, but not after an error
+  /// that the computer reported.
+  Future<JsonMap> _transferRpc(
+    String method,
+    JsonMap params, {
+    required void Function() checkCancelled,
+    required Duration retryDelay,
+  }) async {
+    for (var attempt = 1; ; attempt += 1) {
+      checkCancelled();
+      try {
+        return (await rpc(method, params) as Map).cast<String, Object?>();
+      } on RemoteRpcError {
+        rethrow;
+      } catch (_) {
+        if (attempt >= 20) rethrow;
+        await Future<void>.delayed(retryDelay);
+      }
     }
   }
 
@@ -548,12 +625,16 @@ class DeckRemoteClient {
     if (context == null) throw StateError('Helmdeck Remote is not connected');
 
     final id = 'r${++_rpcSeq}';
-    final cipher = await encryptJson(creds.deviceSecret, context, {
+    final request = {
       'id': id,
       'method': method,
       'params': params,
       'seq': ++_outSeq,
-    });
+    };
+    final secret = creds.deviceSecret;
+    final cipher = method == 'fs.uploadChunk'
+        ? await _encryptLarge(secret, context, request)
+        : await encryptJson(secret, context, request);
     final completer = Completer<Object?>();
     _rpc[id] = completer;
     final frameCount = _sendRaw({
@@ -562,8 +643,8 @@ class DeckRemoteClient {
       'deviceId': creds.deviceId,
       'cipher': cipher.toJson(),
     });
-    // A file response can be many megabytes even when its request is small.
-    final timeout = frameCount > 1 || method.startsWith('fs.read')
+    // One file part can take long on a slow link, in either direction.
+    final timeout = frameCount > 1 || method.startsWith('fs.')
         ? const Duration(minutes: 2)
         : const Duration(seconds: 30);
     return completer.future.timeout(

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'agent_notifications.dart';
 import 'chat_reducer.dart';
 import 'event_cursor_store.dart';
+import 'native_content.dart';
 import 'outbox_store.dart';
 import 'terminal_session.dart';
 
@@ -126,6 +128,9 @@ class DeckMobileState extends ChangeNotifier {
   final AgentNotificationSink notifications;
   final List<RemoteComputerSession> _computers = [];
   final Set<String> _drainingProjects = {};
+
+  /// Sent part of each uploading message, from 0 to 1.
+  final Map<String, double> uploadProgress = {};
   final Set<String> _syncingProjects = {};
   final Set<String> _eventSyncUnsupported = {};
   final Map<String, String> _engineSwitchTargets = {};
@@ -507,6 +512,12 @@ class DeckMobileState extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
+  }
+
+  /// Removes a message that was not delivered yet and stops its upload.
+  Future<void> discardMessage(String messageId) async {
+    await outbox.remove(messageId);
+    notifyListeners();
   }
 
   Future<void> retryMessage(String messageId) async {
@@ -1150,7 +1161,12 @@ class DeckMobileState extends ChangeNotifier {
     await outbox.update(message.id, status: OutboxStatus.sending);
     notifyListeners();
     try {
-      final attachments = await outbox.rpcAttachments(message);
+      final attachments = await outbox.rpcAttachments(
+        message,
+        upload: (attachment, file) =>
+            _uploadAttachment(computer, message, attachment, file),
+      );
+      if (!_isQueued(message.id)) throw const RemoteTransferCancelled();
       await computer.client.sendChat(
         message.projectId,
         message.text,
@@ -1159,14 +1175,49 @@ class DeckMobileState extends ChangeNotifier {
         force: force,
       );
       await outbox.remove(message.id);
+    } on RemoteTransferCancelled {
+      // The user discarded this message, so the next one can go.
+      unawaited(Future(() => _drainProject(computer, message.projectId)));
     } catch (error) {
       await outbox.update(
         message.id,
         status: computer.connected ? OutboxStatus.failed : OutboxStatus.queued,
         error: _errorText(error),
       );
+    } finally {
+      uploadProgress.remove(message.id);
     }
     notifyListeners();
+  }
+
+  bool _isQueued(String messageId) =>
+      outbox.messages.any((item) => item.id == messageId);
+
+  Future<void> _uploadAttachment(
+    RemoteComputerSession computer,
+    QueuedMessage message,
+    QueuedAttachment attachment,
+    File file,
+  ) async {
+    NativeContent.keepAwake(true).ignore();
+    try {
+      await computer.client.uploadAttachment(
+        message.projectId,
+        message.id,
+        attachment.name,
+        file,
+        onProgress: (sent, total) {
+          uploadProgress[message.id] = sent / total;
+          notifyListeners();
+        },
+        isCancelled: () => !_isQueued(message.id),
+      );
+    } on RemoteRpcError catch (error) {
+      if (!error.message.startsWith('Unsupported remote method')) rethrow;
+      throw StateError('Update and restart Helmdeck Desktop to send this file');
+    } finally {
+      NativeContent.keepAwake(false).ignore();
+    }
   }
 
   void _replaceProject(RemoteComputerSession computer, RemoteProject project) {

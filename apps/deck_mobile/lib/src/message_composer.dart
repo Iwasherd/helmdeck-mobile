@@ -116,51 +116,30 @@ class _MessageComposerState extends State<MessageComposer> {
   }
 
   Future<void> choosePhotos() async {
-    final images = await picker.pickMultiImage(
+    final media = await picker.pickMultipleMedia(
       imageQuality: 90,
       maxWidth: 2400,
       requestFullMetadata: false,
     );
-    for (final image in images) {
+    for (final item in media) {
       if (attachments.length >= maxAttachments) break;
-      await addPath(image.path, image.name);
+      await addPath(item.path, item.name, deleteSourceAfterCopy: true);
     }
   }
 
   Future<void> chooseFiles() async {
     final result = await FilePicker.pickFiles(
       allowMultiple: true,
-      withData: true,
       type: FileType.any,
     );
     if (result == null) return;
     for (final file in result.files) {
       if (attachments.length >= maxAttachments) break;
-      if (file.size > maxQueuedAttachmentBytes) {
-        showError('${file.name} is larger than 8 MB');
-        continue;
-      }
-      if (_attachmentBytes + file.size > maxQueuedAttachmentsBytes) {
-        showError('Attachments are limited to 15 MB in total');
-        continue;
-      }
-      final mediaType =
-          lookupMimeType(
-            file.name,
-            headerBytes: file.bytes?.take(32).toList(),
-          ) ??
-          'application/octet-stream';
-      attachments.add(
-        AttachmentDraft(
-          name: file.name,
-          mediaType: mediaType,
-          size: file.size,
-          sourcePath: file.path,
-          bytes: file.bytes,
-        ),
-      );
+      final path = file.path;
+      if (path == null) continue;
+      // iOS gives the app its own copy of each picked file.
+      await addPath(path, file.name, deleteSourceAfterCopy: true);
     }
-    if (mounted) setState(() {});
   }
 
   Future<void> addPath(
@@ -174,21 +153,15 @@ class _MessageComposerState extends State<MessageComposer> {
     }
     final file = File(path);
     final size = await file.length();
-    if (size > maxQueuedAttachmentBytes) {
-      showError('$name is larger than 8 MB');
-      return;
-    }
-    if (_attachmentBytes + size > maxQueuedAttachmentsBytes) {
-      showError('Attachments are limited to 15 MB in total');
-      return;
-    }
     final header = await file
         .openRead(0, size.clamp(0, 32).toInt())
         .fold<List<int>>([], (bytes, chunk) => bytes..addAll(chunk));
     attachments.add(
       AttachmentDraft(
         name: name,
-        mediaType: lookupMimeType(name, headerBytes: header) ?? 'image/jpeg',
+        mediaType:
+            lookupMimeType(name, headerBytes: header) ??
+            'application/octet-stream',
         size: size,
         sourcePath: path,
         deleteSourceAfterCopy: deleteSourceAfterCopy,
@@ -336,9 +309,6 @@ class _MessageComposerState extends State<MessageComposer> {
         ),
       );
   }
-
-  int get _attachmentBytes =>
-      attachments.fold<int>(0, (total, attachment) => total + attachment.size);
 
   @override
   Widget build(BuildContext context) {
@@ -729,6 +699,18 @@ class _OutboxStrip extends StatelessWidget {
               },
               child: const Icon(CupertinoIcons.bolt_fill, size: 18),
             ),
+          if (state.uploadProgress.containsKey(queue.first.id) ||
+              queue.first.status == OutboxStatus.failed)
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(36, 32),
+              onPressed: () => state.discardMessage(queue.first.id),
+              child: const Icon(
+                CupertinoIcons.xmark,
+                size: 18,
+                semanticLabel: 'Discard message',
+              ),
+            ),
         ],
       ),
     );
@@ -737,7 +719,10 @@ class _OutboxStrip extends StatelessWidget {
   String _queueStatus(QueuedMessage message) {
     return switch (message.status) {
       OutboxStatus.queued => 'waiting for agent',
-      OutboxStatus.sending => 'sending',
+      OutboxStatus.sending => switch (state.uploadProgress[message.id]) {
+        null => 'sending',
+        final sent => 'uploading ${(sent * 100).floor()}%',
+      },
       OutboxStatus.failed => message.error.isEmpty ? 'failed' : message.error,
     };
   }

@@ -24,7 +24,7 @@ void main() {
 
   Future<void> download(
     _PartsClient client, {
-    RemoteDownloadProgress? onProgress,
+    RemoteTransferProgress? onProgress,
     bool Function()? isCancelled,
   }) => client.downloadFile(
     'project',
@@ -84,7 +84,7 @@ void main() {
     final client = _PartsClient(bytes);
     await expectLater(
       download(client, isCancelled: () => client.offsets.length >= 3),
-      throwsA(isA<RemoteDownloadCancelled>()),
+      throwsA(isA<RemoteTransferCancelled>()),
     );
     expect(client.offsets.length, lessThan(8));
   });
