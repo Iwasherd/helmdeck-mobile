@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:deck_mobile/src/app_state.dart';
 import 'package:deck_mobile/src/chat_view.dart';
@@ -12,13 +14,20 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final calls = <MethodCall>[];
+  // Name and bytes of each file at the moment iOS receives it.
+  final previewed = <(String, List<int>)>[];
   String? clipboard;
   setUp(() {
     calls.clear();
+    previewed.clear();
     clipboard = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(NativeContent.channel, (call) async {
           calls.add(call);
+          if (call.method == 'previewFile') {
+            final file = File((call.arguments as Map)['path'] as String);
+            previewed.add((file.uri.pathSegments.last, file.readAsBytesSync()));
+          }
           return null;
         });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -124,12 +133,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.reads, ['project-1:docs/report.pdf']);
       expect(find.byType(FileViewerScreen), findsOneWidget);
-      expect(calls.single.method, 'previewPdf');
-      expect((calls.single.arguments as Map)['name'], 'report.pdf');
-      expect(
-        (calls.single.arguments as Map)['bytes'],
-        Uint8List.fromList(utf8.encode('%PDF-1.7\n%%EOF')),
-      );
+      expect(calls.map((call) => call.method), [
+        'keepAwake',
+        'keepAwake',
+        'previewFile',
+      ]);
+      _expectFile(previewed.single, (
+        'report.pdf',
+        utf8.encode('%PDF-1.7\n%%EOF'),
+      ));
     },
   );
 
@@ -168,7 +180,8 @@ void main() {
             path: 'missing.pdf',
             isDirectory: false,
           ),
-          readContent: (_) async {
+          readContent: _unusedRead,
+          download: (_, _, {onProgress, isCancelled}) async {
             attempts += 1;
             throw StateError('File not found');
           },
@@ -180,59 +193,45 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(attempts, 2);
-    expect(calls, isEmpty);
-  });
-
-  test('invalid PDF bytes do not reach the native previewer', () async {
-    await expectLater(
-      NativeContent.previewPdf('not.pdf', Uint8List.fromList([1, 2, 3])),
-      throwsFormatException,
-    );
-    expect(calls, isEmpty);
+    expect(previewed, isEmpty);
   });
 
   test(
-    'reopening a PDF fetches the updated file, retaining an offline copy',
+    'fresh reads fetch the updated file, retaining an offline copy',
     () async {
       final client = _FilesClient();
       final source = _source(client);
-      await source.readFresh('report.pdf');
-      await source.readFresh('report.pdf');
+      await source.readFresh('pixel.png');
+      await source.readFresh('pixel.png');
       expect(client.reads, hasLength(2));
       client.connected = false;
-      expect(
-        (await source.readFresh('report.pdf')).mediaType,
-        'application/pdf',
-      );
+      expect((await source.readFresh('pixel.png')).mediaType, 'image/png');
       expect(client.reads, hasLength(2));
     },
   );
 
-  testWidgets(
-    'older Desktop PDF responses show an update hint instead of raw PDF text',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: FileViewerScreen(
-            entry: const RemoteFileEntry(
-              name: 'old.pdf',
-              path: 'old.pdf',
-              isDirectory: false,
-            ),
-            readContent: (_) async =>
-                const RemoteFileContent(content: '%PDF-1.7 raw bytes'),
+  testWidgets('an older Desktop explains the required update', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FileViewerScreen(
+          entry: const RemoteFileEntry(
+            name: 'old.pdf',
+            path: 'old.pdf',
+            isDirectory: false,
           ),
+          readContent: _unusedRead,
+          download: (_, _, {onProgress, isCancelled}) async =>
+              throw StateError('Unsupported remote method: fs.readChunk'),
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Update and restart Helmdeck Desktop'),
-        findsOneWidget,
-      );
-      expect(find.text('%PDF-1.7 raw bytes'), findsNothing);
-      expect(calls, isEmpty);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Update and restart Helmdeck Desktop'),
+      findsOneWidget,
+    );
+    expect(previewed, isEmpty);
+  });
 
   testWidgets('movie cards fetch exact bytes and reopen in the native player', (
     tester,
@@ -258,26 +257,25 @@ void main() {
     await tester.tap(find.byType(ChatFileCard));
     await tester.pumpAndSettle();
     expect(client.reads, ['project-1:output/snatch_front_nude_phone.mp4']);
-    expect(calls.single.method, 'previewVideo');
-    expect(
-      (calls.single.arguments as Map)['name'],
-      'snatch_front_nude_phone.mp4',
-    );
-    expect((calls.single.arguments as Map)['bytes'], _movieBytes);
-    expect(find.text('Binary file'), findsNothing);
+    _expectFile(previewed.single, ('snatch_front_nude_phone.mp4', _movieBytes));
+    final path = (calls.last.arguments as Map)['path'] as String;
     await tester.tap(find.text('Play video'));
     await tester.pumpAndSettle();
-    expect(calls, hasLength(2));
+    expect(previewed, hasLength(2));
+    expect(client.reads, hasLength(1)); // Replay uses the downloaded file.
+    expect(File(path).existsSync(), isTrue);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(File(path).parent.existsSync(), isFalse);
     await tester.tap(find.byType(ChatFileCard));
     await tester.pumpAndSettle();
     expect(client.reads, hasLength(2)); // Agent may have overwritten the video.
   });
 
-  testWidgets('Files opens a QuickTime movie using the same native preview', (
+  testWidgets('a movie shows download progress before it opens', (
     tester,
   ) async {
+    final finish = Completer<void>();
     await tester.pumpWidget(
       MaterialApp(
         home: FileViewerScreen(
@@ -286,74 +284,91 @@ void main() {
             path: 'Clip.MOV',
             isDirectory: false,
           ),
-          readContent: (_) async => RemoteFileContent(
-            mediaType: 'video/quicktime',
-            contentBase64: base64Encode(_movieBytes),
-          ),
+          readContent: _unusedRead,
+          download: (_, target, {onProgress, isCancelled}) async {
+            onProgress!(512 * 1024 * 1024, 1024 * 1024 * 1024);
+            await finish.future;
+            target.writeAsBytesSync(_movieBytes);
+          },
         ),
       ),
     );
+    await tester.pump();
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.value, 0.5);
+    expect(find.textContaining('512'), findsOneWidget);
+    expect(previewed, isEmpty);
+    finish.complete();
     await tester.pumpAndSettle();
-    expect(calls.single.method, 'previewVideo');
-    expect((calls.single.arguments as Map)['name'], 'Clip.MOV');
+    _expectFile(previewed.single, ('Clip.MOV', _movieBytes));
   });
 
-  testWidgets(
-    'old Desktop movie responses explain the required Desktop update',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: FileViewerScreen(
-            entry: const RemoteFileEntry(
-              name: 'clip.mp4',
-              path: 'clip.mp4',
-              isDirectory: false,
-            ),
-            readContent: (_) async =>
-                const RemoteFileContent(binary: true, size: 270233),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Video preview is unavailable'), findsOneWidget);
-      expect(
-        find.textContaining('Update and restart Helmdeck Desktop'),
-        findsOneWidget,
-      );
-      expect(find.text('Binary file'), findsNothing);
-      expect(calls, isEmpty);
-    },
-  );
-
-  testWidgets('oversized movies never open a native preview', (tester) async {
+  testWidgets('closing the screen stops the download and removes its file', (
+    tester,
+  ) async {
+    final finish = Completer<void>();
+    late File file;
+    late bool Function() cancelled;
     await tester.pumpWidget(
       MaterialApp(
         home: FileViewerScreen(
           entry: const RemoteFileEntry(
-            name: 'large.mp4',
-            path: 'large.mp4',
+            name: 'clip.mp4',
+            path: 'clip.mp4',
             isDirectory: false,
           ),
-          readContent: (_) async => const RemoteFileContent(
-            mediaType: 'video/mp4',
-            tooLarge: true,
-            size: 8 * 1024 * 1024 + 1,
+          readContent: _unusedRead,
+          download: (_, target, {onProgress, isCancelled}) async {
+            file = target..writeAsBytesSync(_movieBytes);
+            cancelled = isCancelled!;
+            await finish.future;
+            throw const RemoteDownloadCancelled();
+          },
+        ),
+      ),
+    );
+    expect(cancelled(), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    expect(cancelled(), isTrue);
+    finish.complete();
+    await tester.pump();
+    expect(file.parent.existsSync(), isFalse);
+    expect(previewed, isEmpty);
+    expect((calls.last.arguments as Map)['enabled'], isFalse);
+  });
+
+  testWidgets('large text downloads and opens as a text document', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FileViewerScreen(
+          entry: const RemoteFileEntry(
+            name: 'server.log',
+            path: 'logs/server.log',
+            isDirectory: false,
           ),
+          readContent: (_) async =>
+              const RemoteFileContent(tooLarge: true, size: 90 * 1024 * 1024),
+          download: (_, target, {onProgress, isCancelled}) async =>
+              target.writeAsStringSync('log'),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('File is too large'), findsOneWidget);
-    expect(calls, isEmpty);
+    _expectFile(previewed.single, ('server.log.txt', utf8.encode('log')));
+    expect(find.text('File is too large'), findsNothing);
   });
 
   testWidgets('unsupported video errors stay visible and allow retry', (
     tester,
   ) async {
+    var previews = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(NativeContent.channel, (call) async {
-          calls.add(call);
-          if (calls.length == 1) {
+          if (call.method == 'previewFile' && (previews += 1) == 1) {
             throw PlatformException(
               code: 'invalid_video',
               message: 'iPhone cannot play this video.',
@@ -369,10 +384,9 @@ void main() {
             path: 'clip.mp4',
             isDirectory: false,
           ),
-          readContent: (_) async => RemoteFileContent(
-            mediaType: 'video/mp4',
-            contentBase64: base64Encode(_movieBytes),
-          ),
+          readContent: _unusedRead,
+          download: (_, target, {onProgress, isCancelled}) async =>
+              target.writeAsBytesSync(_movieBytes),
         ),
       ),
     );
@@ -380,22 +394,19 @@ void main() {
     expect(find.text('iPhone cannot play this video.'), findsOneWidget);
     await tester.tap(find.text('Play video'));
     await tester.pumpAndSettle();
-    expect(calls, hasLength(2));
+    expect(previews, 2);
     expect(find.text('iPhone cannot play this video.'), findsNothing);
   });
-
-  test('empty and oversized videos are rejected before reaching iOS', () async {
-    await expectLater(
-      NativeContent.previewVideo('empty.mp4', Uint8List(0)),
-      throwsFormatException,
-    );
-    await expectLater(
-      NativeContent.previewVideo('large.mp4', Uint8List(8 * 1024 * 1024 + 1)),
-      throwsFormatException,
-    );
-    expect(calls, isEmpty);
-  });
 }
+
+// Records compare lists by identity, so compare the parts.
+void _expectFile((String, List<int>) actual, (String, List<int>) expected) {
+  expect(actual.$1, expected.$1);
+  expect(actual.$2, expected.$2);
+}
+
+Future<RemoteFileContent> _unusedRead(String path) async =>
+    throw StateError('Media must use the download, not an in-memory read.');
 
 final _movieBytes = Uint8List.fromList([
   0,
@@ -439,22 +450,25 @@ class _FilesClient extends DeckRemoteClient {
     String path,
   ) async {
     reads.add('$projectId:$path');
-    if (path.endsWith('.mp4')) {
-      return RemoteFileContent(
-        mediaType: 'video/mp4',
-        contentBase64: base64Encode(_movieBytes),
-      );
-    }
-    if (path.endsWith('.pdf')) {
-      return RemoteFileContent(
-        mediaType: 'application/pdf',
-        contentBase64: base64Encode(utf8.encode('%PDF-1.7\n%%EOF')),
-      );
-    }
     return const RemoteFileContent(
       mediaType: 'image/png',
       contentBase64:
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    );
+  }
+
+  @override
+  Future<void> downloadFile(
+    String projectId,
+    String path,
+    File target, {
+    RemoteDownloadProgress? onProgress,
+    bool Function()? isCancelled,
+    Duration retryDelay = Duration.zero,
+  }) async {
+    reads.add('$projectId:$path');
+    target.writeAsBytesSync(
+      path.endsWith('.mp4') ? _movieBytes : utf8.encode('%PDF-1.7\n%%EOF'),
     );
   }
 }

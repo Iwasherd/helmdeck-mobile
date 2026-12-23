@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:flutter/material.dart';
@@ -45,6 +46,19 @@ class ChatFileSource {
       },
     );
   }
+
+  Future<void> download(
+    String path,
+    File target, {
+    RemoteDownloadProgress? onProgress,
+    bool Function()? isCancelled,
+  }) => computer.client.downloadFile(
+    project.id,
+    path,
+    target,
+    onProgress: onProgress,
+    isCancelled: isCancelled,
+  );
 }
 
 Future<void> openChatLink(
@@ -75,6 +89,7 @@ Future<void> openChatLink(
                 isDirectory: false,
               ),
               readContent: link.isImage ? source.read : source.readFresh,
+              download: source.download,
               projectDir: source.project.dir,
               onOpenLink: (fileContext, href) => openChatLink(
                 fileContext,

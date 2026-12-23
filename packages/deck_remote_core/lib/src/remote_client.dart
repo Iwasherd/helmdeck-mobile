@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -33,6 +37,31 @@ class RemoteEvent {
   final int sequence;
   final String eventId;
 }
+
+/// An error that the computer reported for a request. Lost connections and
+/// timeouts use other types, so a caller can retry only those.
+class RemoteRpcError extends StateError {
+  RemoteRpcError(super.message);
+}
+
+/// The caller stopped a file download.
+class RemoteDownloadCancelled implements Exception {
+  const RemoteDownloadCancelled();
+}
+
+typedef RemoteDownloadProgress = void Function(int received, int total);
+
+// Decrypting large results takes long enough to drop frames, so they use
+// another isolate. Smaller payloads are faster without one.
+const _isolateDecryptChars = 256 * 1024;
+
+Future<Object?> _decryptLarge(
+  String secret,
+  String context,
+  EncryptedBox box,
+) => box.data.length < _isolateDecryptChars
+    ? decryptJson(secret, context, box)
+    : Isolate.run(() => decryptJson(secret, context, box));
 
 class DeckRemoteClient {
   DeckRemoteClient({WebSocketChannel Function(Uri uri)? socketFactory})
@@ -371,6 +400,89 @@ class DeckRemoteClient {
     return RemoteFileContent.fromJson((result as Map).cast<String, Object?>());
   }
 
+  /// Saves a project file to [target] in parts. Only free space on the phone
+  /// limits the size. A lost connection continues from the last saved part.
+  Future<void> downloadFile(
+    String projectId,
+    String path,
+    File target, {
+    RemoteDownloadProgress? onProgress,
+    bool Function()? isCancelled,
+    Duration retryDelay = const Duration(seconds: 3),
+  }) async {
+    if (!connected) {
+      throw StateError('The computer is offline. Reconnect to open this file.');
+    }
+    var stopped = false;
+    void checkCancelled() {
+      if (stopped || (isCancelled?.call() ?? false)) {
+        throw const RemoteDownloadCancelled();
+      }
+    }
+
+    Future<_RemoteFilePart> fetch(String path, int offset) async {
+      for (var attempt = 1; ; attempt += 1) {
+        checkCancelled();
+        try {
+          final result = await rpc('fs.readChunk', {
+            'projectId': projectId,
+            'path': path,
+            'offset': offset,
+          });
+          return _RemoteFilePart.fromJson((result as Map).cast());
+        } on RemoteRpcError {
+          rethrow;
+        } catch (_) {
+          if (attempt >= 20) rethrow;
+          await Future<void>.delayed(retryDelay);
+        }
+      }
+    }
+
+    final first = await fetch(path, 0);
+    final partBytes = first.data.length;
+    if (partBytes == 0 && first.size > 0) {
+      throw const FormatException('The computer sent an empty file part.');
+    }
+    final output = await target.open(mode: FileMode.write);
+    try {
+      var received = 0;
+      void save(int offset, _RemoteFilePart part) {
+        checkCancelled();
+        if (part.size != first.size ||
+            part.mtimeMs != first.mtimeMs ||
+            part.data.length != min(partBytes, first.size - offset)) {
+          throw StateError('The file changed during the download. Try again.');
+        }
+        output
+          ..setPositionSync(offset)
+          ..writeFromSync(part.data);
+        received += part.data.length;
+        onProgress?.call(received, first.size);
+      }
+
+      save(0, first);
+      var next = partBytes;
+      Future<void> worker() async {
+        try {
+          while (next < first.size) {
+            final offset = next;
+            next += partBytes;
+            save(offset, await fetch(first.path, offset));
+          }
+        } catch (_) {
+          stopped = true;
+          rethrow;
+        }
+      }
+
+      // Parallel requests hide the network delay between parts.
+      await Future.wait([worker(), worker(), worker()]);
+    } finally {
+      await output.close();
+    }
+  }
+
   Future<List<RemoteGitChange>> gitStatus(String projectId) async {
     final result = await rpc('git.status', {'projectId': projectId});
     final map = (result as Map).cast<String, Object?>();
@@ -451,7 +563,7 @@ class DeckRemoteClient {
       'cipher': cipher.toJson(),
     });
     // A file response can be many megabytes even when its request is small.
-    final timeout = frameCount > 1 || method == 'fs.read'
+    final timeout = frameCount > 1 || method.startsWith('fs.read')
         ? const Duration(minutes: 2)
         : const Duration(seconds: 30);
     return completer.future.timeout(
@@ -713,15 +825,16 @@ class DeckRemoteClient {
     final box = EncryptedBox.fromJson(
       (message['cipher'] as Map).cast<String, Object?>(),
     );
-    final payload = (await decryptJson(creds.deviceSecret, context, box) as Map)
-        .cast<String, Object?>();
+    final payload =
+        (await _decryptLarge(creds.deviceSecret, context, box) as Map)
+            .cast<String, Object?>();
     if (!inbound.accept(payload['seq'])) return;
     final id = payload['id'] as String?;
     final pending = id == null ? null : _rpc.remove(id);
     if (pending == null || pending.isCompleted) return;
     final error = payload['error'];
     if (error != null) {
-      pending.completeError(StateError(error.toString()));
+      pending.completeError(RemoteRpcError(error.toString()));
     } else {
       pending.complete(payload['result']);
     }
@@ -748,4 +861,26 @@ class DeckRemoteClient {
       ),
     );
   }
+}
+
+class _RemoteFilePart {
+  const _RemoteFilePart({
+    required this.path,
+    required this.size,
+    required this.mtimeMs,
+    required this.data,
+  });
+
+  factory _RemoteFilePart.fromJson(Map<String, Object?> json) =>
+      _RemoteFilePart(
+        path: json['path']! as String,
+        size: (json['size']! as num).toInt(),
+        mtimeMs: json['mtimeMs']! as num,
+        data: base64Decode(json['data']! as String),
+      );
+
+  final String path;
+  final int size;
+  final num mtimeMs;
+  final Uint8List data;
 }

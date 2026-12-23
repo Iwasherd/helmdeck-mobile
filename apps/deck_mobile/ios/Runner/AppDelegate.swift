@@ -27,7 +27,6 @@ import WebKit
 final class DeckContentBridge: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
   private var channel: FlutterMethodChannel!
   private var previewURL: URL?
-  private var previewDirectory: URL?
 
   init(messenger: FlutterBinaryMessenger, channelName: String = "deck_mobile/content") {
     super.init()
@@ -91,66 +90,67 @@ final class DeckContentBridge: NSObject, QLPreviewControllerDataSource, QLPrevie
         }
       }
     case "previewHtml":
-      guard let html = args["html"] as? String, !html.isEmpty, html.utf8.count <= 20 * 1024 * 1024,
-            let host = presenter() else {
+      guard let html = args["html"] as? String, !html.isEmpty, let host = presenter() else {
         result(FlutterError(code: "invalid_html", message: "Could not open the page preview.", details: nil))
         return
       }
-      let name = ((args["name"] as? String ?? "Page") as NSString).lastPathComponent
-      let navigation = UINavigationController(rootViewController: HtmlPreviewController(title: name, html: html))
-      navigation.modalPresentationStyle = .fullScreen
-      host.present(navigation, animated: true) { result(nil) }
-    case "previewPdf", "previewVideo":
-      let video = call.method == "previewVideo"
-      let errorCode = video ? "invalid_video" : "invalid_pdf"
-      guard let data = args["bytes"] as? FlutterStandardTypedData,
-            !data.data.isEmpty, data.data.count <= 8 * 1024 * 1024,
-            let host = presenter(), previewURL == nil else {
-        result(FlutterError(code: errorCode, message: "Could not open the file preview.", details: nil))
-        return
-      }
-      let name = ((args["name"] as? String ?? "Document.pdf") as NSString).lastPathComponent
-      let fileExtension = (name as NSString).pathExtension.lowercased()
-      guard video
-          ? ["mp4", "m4v", "mov"].contains(fileExtension)
-          : String(data: data.data.prefix(5), encoding: .ascii) == "%PDF-" else {
-        result(FlutterError(code: errorCode, message: "This file format cannot be previewed.", details: nil))
-        return
-      }
-      let directory = FileManager.default.temporaryDirectory.appendingPathComponent("deck-preview-" + UUID().uuidString, isDirectory: true)
-      let url = directory.appendingPathComponent(video || fileExtension == "pdf" ? name : "Document.pdf")
-      do {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.data.write(to: url, options: .atomic)
-        previewDirectory = directory
-        previewURL = url
-        if video {
-          // A movie extension alone does not prove the codec is playable on iOS.
-          let asset = AVURLAsset(url: url)
-          asset.loadValuesAsynchronously(forKeys: ["playable", "tracks"]) {
-            DispatchQueue.main.async {
-              guard asset.statusOfValue(forKey: "playable", error: nil) == .loaded,
-                    asset.statusOfValue(forKey: "tracks", error: nil) == .loaded,
-                    asset.isPlayable, !asset.tracks(withMediaType: .video).isEmpty,
-                    QLPreviewController.canPreview(url as NSURL) else {
-                self.clearPreview()
-                result(FlutterError(code: "invalid_video", message: "iPhone cannot play this video. Use an MP4 with H.264 video and AAC audio.", details: nil))
-                return
-              }
-              self.presentPreview(from: host, result: result)
-            }
-          }
-        } else {
-          presentPreview(from: host, result: result)
-        }
-      } catch {
-        try? FileManager.default.removeItem(at: directory)
-        clearPreview()
-        result(FlutterError(code: "preview_failed", message: "Could not prepare the file preview.", details: nil))
-      }
+      presentPage(title: args["name"] as? String ?? "Page", html: Data(html.utf8), from: host, result: result)
+    case "keepAwake":
+      UIApplication.shared.isIdleTimerDisabled = args["enabled"] as? Bool ?? false
+      result(nil)
+    case "previewFile":
+      previewFile(path: args["path"] as? String ?? "", result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // Dart downloads the file and deletes it later, so files of any size open without a memory copy.
+  private func previewFile(path: String, result: @escaping FlutterResult) {
+    let url = URL(fileURLWithPath: path)
+    let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+    guard size > 0, previewURL == nil, let host = presenter() else {
+      result(FlutterError(code: "preview_failed", message: size > 0 ? "Could not open the file preview." : "This file is empty.", details: nil))
+      return
+    }
+    switch url.pathExtension.lowercased() {
+    case "html", "htm":
+      guard let html = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+        result(FlutterError(code: "invalid_html", message: "Could not open the page preview.", details: nil))
+        return
+      }
+      presentPage(title: url.lastPathComponent, html: html, from: host, result: result)
+    case "mp4", "m4v", "mov":
+      previewURL = url
+      // A movie extension alone does not prove the codec is playable on iOS.
+      let asset = AVURLAsset(url: url)
+      asset.loadValuesAsynchronously(forKeys: ["playable", "tracks"]) {
+        DispatchQueue.main.async {
+          guard asset.statusOfValue(forKey: "playable", error: nil) == .loaded,
+                asset.statusOfValue(forKey: "tracks", error: nil) == .loaded,
+                asset.isPlayable, !asset.tracks(withMediaType: .video).isEmpty else {
+            self.previewURL = nil
+            result(FlutterError(code: "invalid_video", message: "iPhone cannot play this video. Use an MP4 with H.264 video and AAC audio.", details: nil))
+            return
+          }
+          self.presentPreview(from: host, result: result)
+        }
+      }
+    default:
+      guard QLPreviewController.canPreview(url as NSURL) else {
+        result(FlutterError(code: "unsupported_file", message: "iPhone cannot preview this file format.", details: nil))
+        return
+      }
+      previewURL = url
+      presentPreview(from: host, result: result)
+    }
+  }
+
+  private func presentPage(title: String, html: Data, from host: UIViewController, result: @escaping FlutterResult) {
+    let page = HtmlPreviewController(title: (title as NSString).lastPathComponent, html: html)
+    let navigation = UINavigationController(rootViewController: page)
+    navigation.modalPresentationStyle = .fullScreen
+    host.present(navigation, animated: true) { result(nil) }
   }
 
   func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
@@ -160,7 +160,7 @@ final class DeckContentBridge: NSObject, QLPreviewControllerDataSource, QLPrevie
   }
 
   func previewControllerDidDismiss(_ controller: QLPreviewController) {
-    clearPreview()
+    previewURL = nil
   }
 
   private func presentPreview(from host: UIViewController, result: @escaping FlutterResult) {
@@ -169,20 +169,14 @@ final class DeckContentBridge: NSObject, QLPreviewControllerDataSource, QLPrevie
     preview.delegate = self
     host.present(preview, animated: true) { result(nil) }
   }
-
-  private func clearPreview() {
-    if let directory = previewDirectory { try? FileManager.default.removeItem(at: directory) }
-    previewDirectory = nil
-    previewURL = nil
-  }
 }
 
 // Shows an agent-made HTML page with its CSS and JavaScript. A non-persistent data store keeps
 // the page away from cookies and storage of the app and of other pages.
 final class HtmlPreviewController: UIViewController {
-  private let html: String
+  private let html: Data
 
-  init(title: String, html: String) {
+  init(title: String, html: Data) {
     self.html = html
     super.init(nibName: nil, bundle: nil)
     self.title = title
@@ -200,7 +194,7 @@ final class HtmlPreviewController: UIViewController {
     webView.allowsBackForwardNavigationGestures = true
     view.addSubview(webView)
     navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(close))
-    webView.loadHTMLString(html, baseURL: nil)
+    webView.load(html, mimeType: "text/html", characterEncodingName: "utf-8", baseURL: URL(string: "about:blank")!)
   }
 
   @objc private func close() { dismiss(animated: true) }

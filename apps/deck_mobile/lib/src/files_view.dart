@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:flutter/material.dart';
@@ -211,19 +213,29 @@ class _FileTreeNodeState extends State<FileTreeNode> {
   }
 }
 
+typedef RemoteFileDownload =
+    Future<void> Function(
+      String path,
+      File target, {
+      RemoteDownloadProgress? onProgress,
+      bool Function()? isCancelled,
+    });
+
 class FileViewerScreen extends StatefulWidget {
   const FileViewerScreen({
     this.state,
     required this.entry,
     this.readContent,
+    this.download,
     this.projectDir,
     this.onOpenLink,
     super.key,
-  }) : assert(state != null || readContent != null);
+  }) : assert(state != null || (readContent != null && download != null));
 
   final DeckMobileState? state;
   final RemoteFileEntry entry;
   final Future<RemoteFileContent> Function(String)? readContent;
+  final RemoteFileDownload? download;
   final String? projectDir;
   final Future<void> Function(BuildContext, String)? onOpenLink;
 
@@ -231,13 +243,22 @@ class FileViewerScreen extends StatefulWidget {
   State<FileViewerScreen> createState() => _FileViewerScreenState();
 }
 
+const _downloadPrefix = 'helmdeck-file-';
+bool _removedOldDownloads = false;
+
 class _FileViewerScreenState extends State<FileViewerScreen> {
   RemoteFileContent? content;
+  File? downloaded;
+  int received = 0;
+  int total = 0;
   String error = '';
   String? previewError;
   bool openingPreview = false;
   late final Future<RemoteFileContent> Function(String) reader;
+  late final RemoteFileDownload downloader;
   late final String? projectDir;
+
+  ChatLink get _file => ChatLink(ChatLinkKind.file, path: widget.entry.path);
 
   @override
   void initState() {
@@ -250,49 +271,120 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
         (computer != null && project != null
             ? (path) => computer.client.readFileContent(project.id, path)
             : widget.state!.readFile);
+    downloader =
+        widget.download ??
+        (path, target, {onProgress, isCancelled}) {
+          if (computer == null || project == null) {
+            throw StateError('Computer is offline');
+          }
+          return computer.client.downloadFile(
+            project.id,
+            path,
+            target,
+            onProgress: onProgress,
+            isCancelled: isCancelled,
+          );
+        };
     load();
   }
 
+  @override
+  void dispose() {
+    _deleteDownload();
+    super.dispose();
+  }
+
+  void _deleteDownload() {
+    final file = downloaded;
+    downloaded = null;
+    if (file != null) file.parent.deleteSync(recursive: true);
+  }
+
   Future<void> load() async {
+    _deleteDownload();
     setState(() {
       error = '';
       content = null;
       previewError = null;
+      received = 0;
+      total = 0;
     });
     try {
-      final result = await reader(widget.entry.path);
-      if (mounted) setState(() => content = result);
-      if (mounted &&
-          !result.tooLarge &&
-          (result.mediaType == 'application/pdf' ||
-              result.mediaType == 'text/html' ||
-              result.mediaType.startsWith('video/'))) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) openPreview();
-        });
+      if (!_file.isPdf && !_file.isVideo && !_file.isHtml) {
+        final result = await reader(widget.entry.path);
+        if (!mounted) return;
+        if (!result.tooLarge) {
+          setState(() => content = result);
+          return;
+        }
       }
+      await _download();
+      if (mounted) await openPreview();
+    } on RemoteDownloadCancelled {
+      // The user closed this screen.
     } catch (exception) {
-      if (mounted) setState(() => error = exception.toString());
+      if (mounted) setState(() => error = _loadError(exception));
+    }
+  }
+
+  String _loadError(Object exception) {
+    final text = exception.toString().replaceFirst('Bad state: ', '');
+    return text.startsWith('Unsupported remote method')
+        ? 'Update and restart Helmdeck Desktop to open this file.'
+        : text;
+  }
+
+  /// Large files go to disk in parts, never through memory as one message.
+  Future<void> _download() async {
+    if (!_removedOldDownloads) {
+      // Files stay behind when iOS ends the app while a viewer is open.
+      _removedOldDownloads = true;
+      for (final old in Directory.systemTemp.listSync()) {
+        if (old.path.split('/').last.startsWith(_downloadPrefix)) {
+          old.deleteSync(recursive: true);
+        }
+      }
+    }
+    final directory = Directory.systemTemp.createTempSync(_downloadPrefix);
+    // The iOS viewer picks the format by extension, and it knows .txt for
+    // every kind of source text and log.
+    final known = _file.isPdf || _file.isVideo || _file.isHtml || _file.isImage;
+    final target = File(
+      '${directory.path}/${_file.name}${known ? '' : '.txt'}',
+    );
+    NativeContent.keepAwake(true).ignore();
+    try {
+      await downloader(
+        widget.entry.path,
+        target,
+        onProgress: (bytes, size) {
+          if (!mounted) return;
+          setState(() {
+            received = bytes;
+            total = size;
+          });
+        },
+        isCancelled: () => !mounted,
+      );
+      if (!mounted) throw const RemoteDownloadCancelled();
+      setState(() => downloaded = target);
+    } catch (_) {
+      directory.deleteSync(recursive: true);
+      rethrow;
+    } finally {
+      NativeContent.keepAwake(false).ignore();
     }
   }
 
   Future<void> openPreview() async {
-    if (openingPreview || content == null) return;
+    final file = downloaded;
+    if (openingPreview || file == null) return;
     setState(() {
       openingPreview = true;
       previewError = null;
     });
     try {
-      if (content!.mediaType == 'text/html') {
-        await NativeContent.previewHtml(widget.entry.name, content!.content);
-        return;
-      }
-      final bytes = base64Decode(content!.contentBase64);
-      if (content!.mediaType.startsWith('video/')) {
-        await NativeContent.previewVideo(widget.entry.name, bytes);
-      } else {
-        await NativeContent.previewPdf(widget.entry.name, bytes);
-      }
+      await NativeContent.previewFile(file.path);
     } catch (error) {
       if (mounted) {
         setState(
@@ -329,6 +421,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
                 isDirectory: false,
               ),
               readContent: reader,
+              download: downloader,
               projectDir: projectDir,
             ),
           ),
@@ -370,6 +463,57 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
     );
   }
 
+  Widget _progressBody(BuildContext context) {
+    if (total == 0) return const Center(child: CircularProgressIndicator());
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinearProgressIndicator(value: received / total),
+            const SizedBox(height: 14),
+            Text('${_formatBytes(received)} of ${_formatBytes(total)}'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _downloadedBody() {
+    final (icon, action) = _file.isVideo
+        ? (Icons.play_circle_outline, 'Play video')
+        : _file.isPdf
+        ? (Icons.picture_as_pdf_outlined, 'View PDF')
+        : _file.isHtml
+        ? (Icons.language, 'View page')
+        : (Icons.insert_drive_file_outlined, 'View file');
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 64),
+            const SizedBox(height: 16),
+            Text(widget.entry.name, textAlign: TextAlign.center),
+            if (previewError != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(previewError!, textAlign: TextAlign.center),
+              ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: openingPreview ? null : openPreview,
+              icon: Icon(_file.isVideo ? Icons.play_arrow : Icons.open_in_full),
+              label: Text(openingPreview ? 'Opening…' : action),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _body(BuildContext context) {
     if (error.isNotEmpty) {
       return _FilesEmpty(
@@ -379,92 +523,9 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
         onRetry: load,
       );
     }
+    if (downloaded != null) return _downloadedBody();
     final value = content;
-    if (value == null) return const Center(child: CircularProgressIndicator());
-    if (value.tooLarge) {
-      return _FilesEmpty(
-        icon: Icons.data_usage_outlined,
-        title: 'File is too large',
-        subtitle:
-            '${_formatBytes(value.size)} exceeds the remote preview limit.',
-      );
-    }
-    if (value.mediaType == 'text/html') {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.language, size: 64),
-              const SizedBox(height: 16),
-              Text(widget.entry.name, textAlign: TextAlign.center),
-              const SizedBox(height: 8),
-              const Text(
-                'Open the page with its styles and scripts in the page viewer.',
-                textAlign: TextAlign.center,
-              ),
-              if (previewError != null)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(previewError!),
-                ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: openingPreview ? null : openPreview,
-                icon: const Icon(Icons.open_in_full),
-                label: Text(openingPreview ? 'Opening…' : 'View page'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final video = value.mediaType.startsWith('video/');
-    if (value.mediaType == 'application/pdf' || video) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                video
-                    ? Icons.play_circle_outline
-                    : Icons.picture_as_pdf_outlined,
-                size: 64,
-              ),
-              const SizedBox(height: 16),
-              Text(widget.entry.name, textAlign: TextAlign.center),
-              const SizedBox(height: 8),
-              Text(
-                video
-                    ? 'Play, pause, and seek in the video viewer.'
-                    : 'Read, zoom, or share this PDF in the document viewer.',
-                textAlign: TextAlign.center,
-              ),
-              if (previewError != null)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(previewError!),
-                ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: openingPreview ? null : openPreview,
-                icon: Icon(video ? Icons.play_arrow : Icons.open_in_full),
-                label: Text(
-                  openingPreview
-                      ? 'Opening…'
-                      : video
-                      ? 'Play video'
-                      : 'View PDF',
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
+    if (value == null) return _progressBody(context);
     if (value.mediaType.startsWith('image/') &&
         value.contentBase64.isNotEmpty) {
       try {
@@ -476,21 +537,6 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
           subtitle: 'The remote preview data is invalid.',
         );
       }
-    }
-    if (widget.entry.name.toLowerCase().endsWith('.pdf')) {
-      return const _FilesEmpty(
-        icon: Icons.picture_as_pdf_outlined,
-        title: 'PDF preview is unavailable',
-        subtitle: 'Update and restart Helmdeck Desktop to enable PDF previews.',
-      );
-    }
-    if (ChatLink(ChatLinkKind.file, path: widget.entry.name).isVideo) {
-      return const _FilesEmpty(
-        icon: Icons.videocam_outlined,
-        title: 'Video preview is unavailable',
-        subtitle:
-            'Update and restart Helmdeck Desktop to enable video previews.',
-      );
     }
     if (value.binary) {
       return _FilesEmpty(

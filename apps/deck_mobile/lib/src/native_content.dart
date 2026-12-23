@@ -38,17 +38,14 @@ class NativeContent {
     return bytes;
   }
 
-  static Future<void> previewPdf(String name, Uint8List bytes) async {
-    if (bytes.length > 8 * 1024 * 1024) {
-      throw const FormatException('PDF exceeds the 8 MB preview limit.');
-    }
-    if (bytes.length < 5 || String.fromCharCodes(bytes.take(5)) != '%PDF-') {
-      throw const FormatException('This file is not a valid PDF.');
-    }
-    await channel.invokeMethod<void>('previewPdf', {
-      'name': name,
-      'bytes': bytes,
-    });
+  /// Opens a downloaded file in the iOS viewer. The caller owns the file.
+  static Future<void> previewFile(String path) async {
+    await channel.invokeMethod<void>('previewFile', {'path': path});
+  }
+
+  /// Keeps the screen on, because iOS stops downloads when it locks.
+  static Future<void> keepAwake(bool enabled) async {
+    await channel.invokeMethod<void>('keepAwake', {'enabled': enabled});
   }
 
   static Future<void> previewHtml(String name, String html) async {
@@ -58,19 +55,6 @@ class NativeContent {
     await channel.invokeMethod<void>('previewHtml', {
       'name': name,
       'html': html,
-    });
-  }
-
-  static Future<void> previewVideo(String name, Uint8List bytes) async {
-    if (bytes.isEmpty) {
-      throw const FormatException('This video file is empty.');
-    }
-    if (bytes.length > 8 * 1024 * 1024) {
-      throw const FormatException('Video exceeds the 8 MB preview limit.');
-    }
-    await channel.invokeMethod<void>('previewVideo', {
-      'name': name,
-      'bytes': bytes,
     });
   }
 }

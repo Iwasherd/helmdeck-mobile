@@ -5,17 +5,17 @@ import PDFKit
 import QuickLook
 import SafariServices
 import AVFoundation
+import WebKit
 @testable import Runner
 
 class RunnerTests: XCTestCase {
 
   @MainActor
-  func testMoviePreviewRejectsInvalidDataThenPlaysRealH264AndCleansUp() throws {
+  func testMoviePreviewRejectsInvalidDataThenPlaysRealH264() throws {
     let (bridge, host) = try fixture()
     let rejected = expectation(description: "Invalid movie rejected")
-    bridge.handle(FlutterMethodCall(methodName: "previewVideo", arguments: [
-      "name": "not-a-movie.mp4", "bytes": FlutterStandardTypedData(bytes: Data("not a movie".utf8))
-    ])) { result in
+    let invalid = try temporaryFile("not-a-movie.mp4", Data("not a movie".utf8))
+    bridge.handle(FlutterMethodCall(methodName: "previewFile", arguments: ["path": invalid.path])) { result in
       XCTAssertEqual((result as? FlutterError)?.code, "invalid_video")
       XCTAssertNil(host.presentedViewController)
       rejected.fulfill()
@@ -24,9 +24,8 @@ class RunnerTests: XCTestCase {
 
     let movie = try makeMovie()
     let presented = expectation(description: "Movie presented")
-    bridge.handle(FlutterMethodCall(methodName: "previewVideo", arguments: [
-      "name": "Exercise.MP4", "bytes": FlutterStandardTypedData(bytes: movie)
-    ])) { result in
+    let movieFile = try temporaryFile("Exercise.MP4", movie)
+    bridge.handle(FlutterMethodCall(methodName: "previewFile", arguments: ["path": movieFile.path])) { result in
       XCTAssertNil(result, (result as? FlutterError)?.message ?? "")
       presented.fulfill()
     }
@@ -63,24 +62,62 @@ class RunnerTests: XCTestCase {
     host.dismiss(animated: false) { dismissed.fulfill() }
     wait(for: [dismissed], timeout: 5)
     bridge.previewControllerDidDismiss(preview)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    // Dart owns the file and can open it again.
+    XCTAssertEqual(bridge.numberOfPreviewItems(in: preview), 0)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
   }
 
   @MainActor
-  func testMoviePreviewRejectsEmptyOversizedAndNonMovieNames() throws {
+  func testPreviewRejectsEmptyMissingAndUnsupportedFiles() throws {
     let (bridge, host) = try fixture()
-    for (name, bytes) in [
-      ("empty.mp4", Data()),
-      ("large.mp4", Data(repeating: 0, count: 8 * 1024 * 1024 + 1)),
-      ("not-a-movie.html", Data("<html>Not a movie</html>".utf8))
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+    for (url, code) in [
+      (try temporaryFile("empty.mp4", Data()), "preview_failed"),
+      (missing, "preview_failed"),
+      (try temporaryFile("model.unknownformat", Data([0, 1, 2])), "unsupported_file")
     ] {
-      bridge.handle(FlutterMethodCall(methodName: "previewVideo", arguments: [
-        "name": name, "bytes": FlutterStandardTypedData(bytes: bytes)
-      ])) { result in
-        XCTAssertEqual((result as? FlutterError)?.code, "invalid_video", name)
+      bridge.handle(FlutterMethodCall(methodName: "previewFile", arguments: ["path": url.path])) { result in
+        XCTAssertEqual((result as? FlutterError)?.code, code, url.lastPathComponent)
       }
     }
     XCTAssertNil(host.presentedViewController)
+  }
+
+  @MainActor
+  func testLargeHTMLPageRendersAsUTF8() throws {
+    let (bridge, host) = try fixture()
+    // No charset tag and more than the former 8 MB limit. The heading is escaped Cyrillic text.
+    let heading = "\u{041e}\u{0442}\u{0447}\u{0451}\u{0442}"
+    let html = "<!doctype html><!--" + String(repeating: "x", count: 25 * 1024 * 1024) + "--><h1>\(heading)</h1>"
+    let file = try temporaryFile("report.html", Data(html.utf8))
+    let presented = expectation(description: "Page presented")
+    bridge.handle(FlutterMethodCall(methodName: "previewFile", arguments: ["path": file.path])) { result in
+      XCTAssertNil(result)
+      presented.fulfill()
+    }
+    wait(for: [presented], timeout: 15)
+    let navigation = try XCTUnwrap(host.presentedViewController as? UINavigationController)
+    let webView = try XCTUnwrap(navigation.topViewController?.view.subviews.compactMap { $0 as? WKWebView }.first)
+    let loaded = expectation(for: NSPredicate { _, _ in !webView.isLoading }, evaluatedWith: nil)
+    wait(for: [loaded], timeout: 30)
+    let read = expectation(description: "Heading read")
+    webView.evaluateJavaScript("document.querySelector('h1').textContent") { value, _ in
+      XCTAssertEqual(value as? String, heading)
+      read.fulfill()
+    }
+    wait(for: [read], timeout: 10)
+    let dismissed = expectation(description: "Page dismissed")
+    host.dismiss(animated: false) { dismissed.fulfill() }
+    wait(for: [dismissed], timeout: 5)
+  }
+
+  private func temporaryFile(_ name: String, _ data: Data) throws -> URL {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("deck-test-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent(name)
+    try data.write(to: url)
+    return url
   }
 
   @MainActor
@@ -223,16 +260,15 @@ class RunnerTests: XCTestCase {
   }
 
   @MainActor
-  func testPDFPreviewUsesExactBytesAndCleansItsTemporaryFile() throws {
+  func testPDFPreviewUsesExactBytes() throws {
     let (bridge, host) = try fixture()
     let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200)).pdfData { context in
       context.beginPage()
       ("Helmdeck PDF preview" as NSString).draw(at: CGPoint(x: 20, y: 80), withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
     }
     let presented = expectation(description: "PDF presented")
-    bridge.handle(FlutterMethodCall(methodName: "previewPdf", arguments: [
-      "name": "Report.pdf", "bytes": FlutterStandardTypedData(bytes: bytes)
-    ])) { result in
+    let file = try temporaryFile("Report.pdf", bytes)
+    bridge.handle(FlutterMethodCall(methodName: "previewFile", arguments: ["path": file.path])) { result in
       XCTAssertNil(result)
       presented.fulfill()
     }
@@ -248,7 +284,9 @@ class RunnerTests: XCTestCase {
     host.dismiss(animated: false) { dismissed.fulfill() }
     wait(for: [dismissed], timeout: 5)
     bridge.previewControllerDidDismiss(preview)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    // Dart owns the file and can open it again.
+    XCTAssertEqual(bridge.numberOfPreviewItems(in: preview), 0)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
   }
 
   @MainActor
@@ -267,15 +305,10 @@ class RunnerTests: XCTestCase {
   }
 
   @MainActor
-  func testRejectsExecutableLinksAndInvalidPDFData() throws {
+  func testRejectsExecutableLinks() throws {
     let (bridge, _) = try fixture()
     bridge.handle(FlutterMethodCall(methodName: "openUrl", arguments: ["url": "javascript:alert(1)"])) { result in
       XCTAssertEqual((result as? FlutterError)?.code, "invalid_url")
-    }
-    bridge.handle(FlutterMethodCall(methodName: "previewPdf", arguments: [
-      "name": "bad.pdf", "bytes": FlutterStandardTypedData(bytes: Data("not a pdf".utf8))
-    ])) { result in
-      XCTAssertEqual((result as? FlutterError)?.code, "invalid_pdf")
     }
   }
 }
