@@ -470,6 +470,8 @@ class RemoteGitChange {
     required this.status,
     required this.path,
     this.oldPath,
+    this.repo = '',
+    this.branch = '',
   });
 
   factory RemoteGitChange.fromJson(Map<String, Object?> json) {
@@ -477,12 +479,20 @@ class RemoteGitChange {
       status: json['status'] as String? ?? '',
       path: json['path'] as String? ?? '',
       oldPath: json['oldPath'] as String?,
+      repo: json['repo'] as String? ?? '',
+      branch: json['branch'] as String? ?? '',
     );
   }
 
   final String status;
+
+  /// Relative to the project folder, so it starts with [repo] for a nested one.
   final String path;
   final String? oldPath;
+
+  /// Folder of the nested repository, empty when the project is a repository.
+  final String repo;
+  final String branch;
 }
 
 class ChatRecord {
