@@ -60,12 +60,22 @@ ThemeData deckTheme(Brightness brightness) {
     colorScheme: colors,
     platform: TargetPlatform.iOS,
   ).textTheme;
-  // Material adds letter spacing that makes long Cyrillic text look loose.
+  // Material spacing makes text look loose; these are the values iOS itself
+  // uses for its system font at each size.
+  final tracking = <double, double>{
+    12.0: 0.0,
+    13.0: -0.08,
+    15.0: -0.23,
+    16.0: -0.31,
+    17.0: -0.43,
+    20.0: -0.45,
+    22.0: -0.26,
+  };
   TextStyle? style(TextStyle? value, double size, FontWeight weight) =>
       value?.copyWith(
         fontSize: size,
         height: 1.35,
-        letterSpacing: 0,
+        letterSpacing: tracking[size],
         fontWeight: weight,
         color: colors.onSurface,
       );

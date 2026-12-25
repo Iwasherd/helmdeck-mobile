@@ -69,6 +69,11 @@ class RemoteComputerSession {
   String? activeProjectId;
   String error = '';
   bool removed = false;
+
+  /// Last limits of all subscriptions on this computer.
+  JsonMap limits = const {};
+  Future<JsonMap>? limitsRequest;
+  DateTime? limitsRequestedAt;
   final Map<String, RemoteChatState> chats = {};
   final Map<String, RemoteTerminalSession> terminals = {};
   StreamSubscription<RemoteEvent>? eventSubscription;
@@ -115,6 +120,7 @@ class DeckMobileState extends ChangeNotifier {
     EventCursorStore? eventCursors,
     DeckRemoteClientFactory? clientFactory,
     AgentNotificationSink? notifications,
+    this.clock = DateTime.now,
   }) : storage = storage ?? const FlutterSecureStorage(),
        outbox = outbox ?? OutboxStore(),
        eventCursors = eventCursors ?? EventCursorStore(),
@@ -130,6 +136,7 @@ class DeckMobileState extends ChangeNotifier {
   final EventCursorStore eventCursors;
   final DeckRemoteClientFactory clientFactory;
   final AgentNotificationSink notifications;
+  final DateTime Function() clock;
   final List<RemoteComputerSession> _computers = [];
   final Set<String> _drainingProjects = {};
 
@@ -753,12 +760,37 @@ class DeckMobileState extends ChangeNotifier {
     return result is Map ? result.cast<String, Object?>() : <String, Object?>{};
   }
 
+  /// One request in 30 seconds for each computer, also for a manual refresh.
   Future<JsonMap> usageLimits({bool force = false}) {
     final computer = activeComputer;
     if (computer == null || !computer.connected) {
       throw StateError('Computer is offline');
     }
-    return computer.client.usageLimits(force: force);
+    final now = clock();
+    final last = computer.limitsRequestedAt;
+    final running = computer.limitsRequest;
+    if (running != null &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 30)) {
+      return running;
+    }
+    computer.limitsRequestedAt = now;
+    return computer.limitsRequest = _loadLimits(computer, force);
+  }
+
+  Future<JsonMap> _loadLimits(
+    RemoteComputerSession computer,
+    bool force,
+  ) async {
+    try {
+      computer.limits = await computer.client.usageLimits(force: force);
+      notifyListeners();
+      return computer.limits;
+    } catch (_) {
+      // A lost connection must not block the next attempt.
+      computer.limitsRequest = null;
+      rethrow;
+    }
   }
 
   Future<JsonMap> usageTurn(String turnId) {

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'agent_engine_picker.dart';
 import 'agent_model_picker.dart';
 import 'app_state.dart';
-import 'usage_view.dart';
 
 /// Short state of the agent for the header and the sheet.
 String agentStatusLabel(DeckMobileState state) {
@@ -138,12 +137,6 @@ class AgentSheet extends StatelessWidget {
                   label: 'Model',
                   child: AgentModelButton(state: state),
                 ),
-                // The desktop reads limits of these two subscriptions only.
-                if (const {'claude', 'codex'}.contains(projectEngine(project)))
-                  _SheetRow(
-                    label: 'Limits',
-                    child: UsageButton(state: state),
-                  ),
               ],
               _SheetRow(
                 label: 'Computer',

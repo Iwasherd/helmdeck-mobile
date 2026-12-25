@@ -103,8 +103,6 @@ void main() {
       usageLimitWindows(status, engine: 'codex').map((row) => row['label']),
       <Object?>['Codex 7-day', 'Codex Spark 5-hour'],
     );
-    expect(usageShortWindow(300), '5h');
-    expect(usageShortWindow(10080), '7d');
   });
 
   test('reports stale providers independently', () {

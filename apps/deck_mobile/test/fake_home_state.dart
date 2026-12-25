@@ -5,7 +5,7 @@ import 'package:deck_remote_core/deck_remote_core.dart';
 
 /// A connected computer with one project; every RPC goes to [onRpc].
 class FakeHomeState extends DeckMobileState {
-  FakeHomeState(this.client, {RemoteProject? project})
+  FakeHomeState(this.client, {RemoteProject? project, super.clock})
     : computer = RemoteComputerSession(
         client: client,
         profile: const StoredComputer(

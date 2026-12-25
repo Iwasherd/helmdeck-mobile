@@ -8,6 +8,7 @@ import 'app_state.dart';
 import 'changes_view.dart';
 import 'chat_view.dart';
 import 'files_view.dart';
+import 'limits_view.dart';
 import 'pairing_screen.dart';
 import 'project_actions.dart';
 import 'tasks_view.dart';
@@ -71,6 +72,8 @@ class HomeScreen extends StatelessWidget {
                 color: Theme.of(context).colorScheme.error,
               ),
             ),
+          LimitsButton(state: state),
+          const SizedBox(width: 4),
           AgentPill(
             state: state,
             onShowComputers: () => showComputers(context),
