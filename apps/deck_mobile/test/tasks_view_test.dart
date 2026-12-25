@@ -83,6 +83,65 @@ void main() {
     expect(find.text('Step 3 of 3 · Close'), findsOneWidget);
   });
 
+  testWidgets('sends an action once and keeps an own prompt', (tester) async {
+    final tasks = [
+      taskJson()
+        ..['actions'] = [
+          {'label': 'Message to Anna', 'prompt': 'Draft it'},
+        ],
+    ];
+    var prompts = <Object?>[];
+    final state = FakeHomeState(
+      FakeClient((method, params) {
+        if (method == 'tasks.messages') return {'messages': const []};
+        if (method == 'tasks.savePrompt') {
+          prompts = [
+            {'id': 'q1', ...params['prompt'] as JsonMap},
+          ];
+        }
+        if (method == 'tasks.removePrompt') prompts = [];
+        return {'tasks': tasks, 'currentTaskId': '', 'prompts': prompts};
+      }),
+    );
+    await state.loadTasks();
+    await pumpHome(tester, state);
+    openTask(tester.element(find.byType(HomeScreen)), state, 't1');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Message to Anna'));
+    await tester.tap(find.text('Message to Anna'));
+    await tester.pump();
+    expect(state.sent, [('Draft it', 't1')]);
+
+    await tester.tap(find.text('Prompt'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(1), 'Status');
+    await tester.enterText(find.byType(TextField).at(2), 'Write a status');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Status'));
+    await tester.pump();
+    expect(state.sent.last, ('Write a status', 't1'));
+
+    await tester.longPress(find.text('Status'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit prompt'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Status'), findsNothing);
+  });
+
+  testWidgets('hides prompts when the desktop does not keep them', (
+    tester,
+  ) async {
+    final state = boardState([taskJson()]);
+    await pumpHome(tester, state);
+    openTask(tester.element(find.byType(HomeScreen)), state, 't1');
+    await tester.pumpAndSettle();
+    expect(find.text('Prompt'), findsNothing);
+  });
+
   testWidgets('keeps the pinned task above the chat until it is unpinned', (
     tester,
   ) async {

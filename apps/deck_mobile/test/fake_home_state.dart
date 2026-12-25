@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:deck_mobile/src/app_state.dart';
+import 'package:deck_mobile/src/outbox_store.dart';
 import 'package:deck_remote_core/deck_remote_core.dart';
 
 /// A connected computer with one project; every RPC goes to [onRpc].
@@ -51,6 +52,33 @@ class FakeHomeState extends DeckMobileState {
 
   @override
   RemoteComputerSession get activeComputer => computer;
+
+  /// Messages (text, taskId); they stay in the outbox, as on a slow network.
+  final sent = <(String, String)>[];
+
+  @override
+  List<QueuedMessage> get activeOutbox => [
+    for (final (text, taskId) in sent)
+      QueuedMessage(
+        id: text,
+        computerId: computer.id,
+        projectId: computer.projects.first.id,
+        text: text,
+        attachments: const [],
+        createdAt: DateTime(2026),
+        taskId: taskId,
+      ),
+  ];
+
+  @override
+  Future<void> enqueueMessage(
+    String text,
+    List<AttachmentDraft> attachments, {
+    String taskId = '',
+  }) async {
+    sent.add((text, taskId));
+    notifyListeners();
+  }
 }
 
 class FakeClient extends DeckRemoteClient {

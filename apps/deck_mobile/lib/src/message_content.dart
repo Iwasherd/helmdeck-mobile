@@ -455,16 +455,25 @@ class _CodeBuilder extends MarkdownElementBuilder {
               icon: const Icon(Icons.copy, size: 17),
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
-                height: 1.5,
+          // A text for a person, not code: it wraps and uses the normal font.
+          if (classes.contains('language-message'))
+            Text(
+              text.trim(),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(height: 1.5),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Text(
+                text,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  height: 1.5,
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

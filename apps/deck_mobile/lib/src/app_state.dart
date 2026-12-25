@@ -475,6 +475,14 @@ class DeckMobileState extends ChangeNotifier {
   Future<void> removeTask(String taskId) =>
       _changeBoard((client, projectId) => client.removeTask(projectId, taskId));
 
+  Future<void> saveTaskPrompt(RemoteTaskPrompt prompt) => _changeBoard(
+    (client, projectId) => client.saveTaskPrompt(projectId, prompt),
+  );
+
+  Future<void> removeTaskPrompt(String promptId) => _changeBoard(
+    (client, projectId) => client.removeTaskPrompt(projectId, promptId),
+  );
+
   Future<void> _changeBoard(
     Future<RemoteTaskBoard> Function(DeckRemoteClient client, String projectId)
     change,

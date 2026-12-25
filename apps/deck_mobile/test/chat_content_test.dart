@@ -107,6 +107,24 @@ void main() {
     expect(clipboard, markdown);
   });
 
+  testWidgets('wraps a drafted message and scrolls other code', (tester) async {
+    Future<void> show(String text) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ChatMarkdown(data: text)),
+      ),
+    );
+    final sideways = find.byWidgetPredicate(
+      (widget) =>
+          widget is SingleChildScrollView &&
+          widget.scrollDirection == Axis.horizontal,
+    );
+    await show('```message\nHello Anna, beta is ready.\n```');
+    expect(find.text('Hello Anna, beta is ready.'), findsOneWidget);
+    expect(sideways, findsNothing);
+    await show('```js\nrun()\n```');
+    expect(sideways, findsOneWidget);
+  });
+
   testWidgets(
     'PDF card fetches from the original project and opens the native viewer',
     (tester) async {

@@ -1,6 +1,7 @@
 import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_state.dart';
 import 'chat_view.dart';
@@ -556,6 +557,92 @@ class _TaskScreenState extends State<TaskScreen> {
               ],
             ],
           ),
+          if (!task.done) _actions(task),
+        ],
+      ),
+    );
+  }
+
+  /// Sends a prepared prompt; a second tap does nothing until it is delivered.
+  Future<void> runPrompt(RemoteTask task, RemoteTaskPrompt item) async {
+    if (state.activeOutbox.any(
+      (message) => message.taskId == task.id && message.text == item.prompt,
+    )) {
+      return;
+    }
+    HapticFeedback.lightImpact();
+    await run(
+      () => state.enqueueMessage(item.prompt, const [], taskId: task.id),
+    );
+  }
+
+  Future<void> editPrompt([RemoteTaskPrompt? item]) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => _PromptSheet(
+          item: item,
+          onSave: state.saveTaskPrompt,
+          onRemove: state.removeTaskPrompt,
+        ),
+      );
+
+  Widget _actions(RemoteTask task) {
+    final prompts = state.activeBoard.prompts;
+    if (task.actions.isEmpty && prompts == null) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    Widget chip(
+      String text,
+      VoidCallback onPressed, {
+      VoidCallback? onLongPress,
+      bool add = false,
+    }) => Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: CupertinoButton(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        minimumSize: const Size(0, 38),
+        borderRadius: BorderRadius.circular(19),
+        color: add
+            ? colors.surfaceContainerHighest
+            : colors.primaryContainer.withValues(alpha: 0.6),
+        onPressed: state.computerConnected ? onPressed : null,
+        onLongPress: onLongPress,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (add) ...[
+              Icon(
+                CupertinoIcons.add,
+                size: 14,
+                color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              text,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: add ? colors.onSurfaceVariant : colors.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        children: [
+          for (final item in task.actions)
+            chip(item.label, () => runPrompt(task, item)),
+          for (final item in prompts ?? const <RemoteTaskPrompt>[])
+            chip(
+              item.label,
+              () => runPrompt(task, item),
+              onLongPress: () => editPrompt(item),
+            ),
+          if (prompts != null) chip('Prompt', editPrompt, add: true),
         ],
       ),
     );
@@ -656,6 +743,145 @@ class _TaskScreenState extends State<TaskScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       itemCount: items.length,
       itemBuilder: (_, index) => items[index],
+    );
+  }
+}
+
+/// Creates or changes a prompt of the user.
+class _PromptSheet extends StatefulWidget {
+  const _PromptSheet({
+    required this.item,
+    required this.onSave,
+    required this.onRemove,
+  });
+
+  final RemoteTaskPrompt? item;
+  final Future<void> Function(RemoteTaskPrompt prompt) onSave;
+  final Future<void> Function(String id) onRemove;
+
+  @override
+  State<_PromptSheet> createState() => _PromptSheetState();
+}
+
+class _PromptSheetState extends State<_PromptSheet> {
+  late final label = TextEditingController(text: widget.item?.label);
+  late final prompt = TextEditingController(text: widget.item?.prompt);
+  bool saving = false;
+  String error = '';
+
+  @override
+  void dispose() {
+    label.dispose();
+    prompt.dispose();
+    super.dispose();
+  }
+
+  /// The sheet stays open after an error, so the text is not lost.
+  Future<void> submit(Future<void> Function() action) async {
+    setState(() => saving = true);
+    try {
+      await action();
+      if (mounted) Navigator.pop(context);
+    } catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        saving = false;
+        error = contentError(exception);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final item = widget.item;
+    final ready =
+        !saving &&
+        label.text.trim().isNotEmpty &&
+        prompt.text.trim().isNotEmpty;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          0,
+          20,
+          16 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              item == null ? 'New prompt' : 'Edit prompt',
+              style: theme.textTheme.titleLarge,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'A button in every task of this project. '
+              'Hold the button to change it.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: label,
+              autofocus: item == null,
+              maxLength: 40,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Button name',
+                counterText: '',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: prompt,
+              minLines: 3,
+              maxLines: 8,
+              maxLength: 4000,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'What the agent must do',
+                alignLabelWithHint: true,
+                counterText: '',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (error.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(error, style: TextStyle(color: theme.colorScheme.error)),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                if (item != null)
+                  TextButton(
+                    onPressed: saving
+                        ? null
+                        : () => submit(() => widget.onRemove(item.id)),
+                    child: const Text('Delete'),
+                  ),
+                const Spacer(),
+                FilledButton(
+                  onPressed: ready
+                      ? () => submit(
+                          () => widget.onSave(
+                            RemoteTaskPrompt(
+                              id: item?.id ?? '',
+                              label: label.text.trim(),
+                              prompt: prompt.text.trim(),
+                            ),
+                          ),
+                        )
+                      : null,
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

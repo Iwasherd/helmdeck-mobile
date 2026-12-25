@@ -496,6 +496,33 @@ class RemoteGitChange {
 }
 
 /// A task the agent put on the board of a project.
+/// A button of a task: a tap sends [prompt] to the agent. [id] is set for the
+/// prompts of the user and empty for the actions the agent prepared.
+class RemoteTaskPrompt {
+  const RemoteTaskPrompt({
+    required this.label,
+    required this.prompt,
+    this.id = '',
+  });
+
+  factory RemoteTaskPrompt.fromJson(Map<String, Object?> json) =>
+      RemoteTaskPrompt(
+        id: json['id'] as String? ?? '',
+        label: json['label'] as String? ?? '',
+        prompt: json['prompt'] as String? ?? '',
+      );
+
+  static List<RemoteTaskPrompt> list(Object? value) =>
+      (value as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => RemoteTaskPrompt.fromJson(row.cast<String, Object?>()))
+          .toList();
+
+  final String id;
+  final String label;
+  final String prompt;
+}
+
 class RemoteTask {
   const RemoteTask({
     required this.id,
@@ -508,6 +535,7 @@ class RemoteTask {
     this.state = 'active',
     this.pinned = false,
     this.messageCount = 0,
+    this.actions = const [],
   });
 
   factory RemoteTask.fromJson(Map<String, Object?> json) => RemoteTask(
@@ -521,6 +549,7 @@ class RemoteTask {
     state: json['state'] as String? ?? 'active',
     pinned: json['pinned'] == true,
     messageCount: (json['messageCount'] as num?)?.toInt() ?? 0,
+    actions: RemoteTaskPrompt.list(json['actions']),
   );
 
   final String id;
@@ -540,6 +569,9 @@ class RemoteTask {
   final bool pinned;
   final int messageCount;
 
+  /// What the agent offers for the current step.
+  final List<RemoteTaskPrompt> actions;
+
   bool get done => state == 'done';
   bool get waiting => state == 'waiting';
   bool get lastStep => step >= steps.length - 1;
@@ -548,7 +580,11 @@ class RemoteTask {
 }
 
 class RemoteTaskBoard {
-  const RemoteTaskBoard({this.tasks = const [], this.currentTaskId = ''});
+  const RemoteTaskBoard({
+    this.tasks = const [],
+    this.currentTaskId = '',
+    this.prompts,
+  });
 
   factory RemoteTaskBoard.fromJson(Map<String, Object?> json) =>
       RemoteTaskBoard(
@@ -557,12 +593,18 @@ class RemoteTaskBoard {
             .map((row) => RemoteTask.fromJson(row.cast<String, Object?>()))
             .toList(),
         currentTaskId: json['currentTaskId'] as String? ?? '',
+        prompts: json['prompts'] == null
+            ? null
+            : RemoteTaskPrompt.list(json['prompts']),
       );
 
   final List<RemoteTask> tasks;
 
   /// The task the current agent turn belongs to.
   final String currentTaskId;
+
+  /// Prompts of the user; null when the desktop is too old to keep them.
+  final List<RemoteTaskPrompt>? prompts;
 
   RemoteTask? get pinned => tasks.where((task) => task.pinned).firstOrNull;
   RemoteTask? byId(String id) =>

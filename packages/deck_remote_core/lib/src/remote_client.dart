@@ -387,6 +387,24 @@ class DeckRemoteClient {
   Future<RemoteTaskBoard> removeTask(String projectId, String taskId) =>
       _taskBoard('tasks.remove', {'projectId': projectId, 'taskId': taskId});
 
+  Future<RemoteTaskBoard> saveTaskPrompt(
+    String projectId,
+    RemoteTaskPrompt prompt,
+  ) => _taskBoard('tasks.savePrompt', {
+    'projectId': projectId,
+    'prompt': {
+      if (prompt.id.isNotEmpty) 'id': prompt.id,
+      'label': prompt.label,
+      'prompt': prompt.prompt,
+    },
+  });
+
+  Future<RemoteTaskBoard> removeTaskPrompt(String projectId, String promptId) =>
+      _taskBoard('tasks.removePrompt', {
+        'projectId': projectId,
+        'promptId': promptId,
+      });
+
   /// The conversation of one task; it stays complete when the chat moves on.
   Future<List<ChatRecord>> taskMessages(String projectId, String taskId) async {
     final result = await rpc('tasks.messages', {
