@@ -562,7 +562,7 @@ class DeckMobileState extends ChangeNotifier {
     if (computer == null || project == null || !computer.connected) {
       throw StateError('Computer is offline');
     }
-    if (!const {'codex', 'claude'}.contains(target)) {
+    if (!agentEngines.contains(target)) {
       throw ArgumentError.value(target, 'target', 'Unsupported agent engine');
     }
     final key = activeChatKey;
@@ -599,12 +599,11 @@ class DeckMobileState extends ChangeNotifier {
     if (_engineSwitchTargets.containsKey(key)) {
       throw StateError('Agent change is already in progress');
     }
-    final engine = project.engine == 'claude' ? 'claude' : 'codex';
+    final engine = project.agentEngine;
     final current = computer.projects
         .where((p) => p.id == project.id)
         .firstOrNull;
-    if (current == null ||
-        (current.engine == 'claude' ? 'claude' : 'codex') != engine) {
+    if (current == null || current.agentEngine != engine) {
       throw StateError('Agent changed. Open the model picker again.');
     }
     if ((computer.chats[project.id]?.agentState ?? current.agentState).busy) {

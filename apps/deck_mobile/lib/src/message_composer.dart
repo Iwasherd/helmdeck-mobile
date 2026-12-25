@@ -16,10 +16,16 @@ import 'dictation_language_picker.dart';
 import 'outbox_store.dart';
 
 class MessageComposer extends StatefulWidget {
-  const MessageComposer({required this.state, this.dictation, super.key});
+  const MessageComposer({
+    required this.state,
+    this.dictation,
+    this.picker,
+    super.key,
+  });
 
   final DeckMobileState state;
   final DictationEngine? dictation;
+  final ImagePicker? picker;
 
   @override
   State<MessageComposer> createState() => _MessageComposerState();
@@ -30,7 +36,7 @@ class _MessageComposerState extends State<MessageComposer> {
 
   final text = TextEditingController();
   final focusNode = FocusNode();
-  final picker = ImagePicker();
+  late final picker = widget.picker ?? ImagePicker();
   late final DictationEngine dictation;
   final List<AttachmentDraft> attachments = [];
   final LayerLink attachmentMenuLink = LayerLink();
@@ -83,6 +89,10 @@ class _MessageComposerState extends State<MessageComposer> {
                 closeAttachmentMenu();
                 takePhoto();
               },
+              onVideo: () {
+                closeAttachmentMenu();
+                recordVideo();
+              },
               onPhotos: () {
                 closeAttachmentMenu();
                 choosePhotos();
@@ -113,6 +123,20 @@ class _MessageComposerState extends State<MessageComposer> {
     );
     if (image == null) return;
     await addPath(image.path, image.name, deleteSourceAfterCopy: true);
+  }
+
+  Future<void> recordVideo() async {
+    try {
+      final video = await picker.pickVideo(
+        source: ImageSource.camera,
+        // Without a value iOS stops the recording after 10 minutes.
+        maxDuration: const Duration(hours: 12),
+      );
+      if (video == null) return;
+      await addPath(video.path, video.name, deleteSourceAfterCopy: true);
+    } on PlatformException catch (error) {
+      if (mounted) showError(error.message ?? 'Could not open the camera');
+    }
   }
 
   Future<void> choosePhotos() async {
@@ -731,11 +755,13 @@ class _OutboxStrip extends StatelessWidget {
 class _AttachmentPopover extends StatefulWidget {
   const _AttachmentPopover({
     required this.onCamera,
+    required this.onVideo,
     required this.onPhotos,
     required this.onFiles,
   });
 
   final VoidCallback onCamera;
+  final VoidCallback onVideo;
   final VoidCallback onPhotos;
   final VoidCallback onFiles;
 
@@ -799,6 +825,11 @@ class _AttachmentPopoverState extends State<_AttachmentPopover>
                     icon: CupertinoIcons.camera,
                     label: 'Camera',
                     onPressed: widget.onCamera,
+                  ),
+                  _AttachmentMenuItem(
+                    icon: CupertinoIcons.videocam,
+                    label: 'Video',
+                    onPressed: widget.onVideo,
                   ),
                   _AttachmentMenuItem(
                     icon: CupertinoIcons.photo_on_rectangle,
@@ -889,6 +920,8 @@ class _AttachmentChip extends StatelessWidget {
           Icon(
             attachment.mediaType.startsWith('image/')
                 ? CupertinoIcons.photo
+                : attachment.mediaType.startsWith('video/')
+                ? CupertinoIcons.videocam
                 : CupertinoIcons.doc,
             size: 16,
             color: colors.onSurfaceVariant,

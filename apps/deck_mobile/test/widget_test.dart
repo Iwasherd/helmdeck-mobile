@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:deck_mobile/src/app_state.dart';
 import 'package:deck_mobile/src/agent_engine_picker.dart';
@@ -11,7 +12,9 @@ import 'package:deck_mobile/src/usage_view.dart';
 import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 
 void main() {
   testWidgets('renders pairing screen', (tester) async {
@@ -90,8 +93,72 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Camera'), findsOneWidget);
+    expect(find.text('Video'), findsOneWidget);
     expect(find.text('Photos'), findsOneWidget);
     expect(find.text('Files'), findsOneWidget);
+  });
+
+  testWidgets('records a video and sends it as an attachment', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('record-test-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final clip = File('${directory.path}/recorded.MOV')
+      ..writeAsBytesSync(List.filled(64, 7));
+    final picker = _FakePicker(XFile(clip.path));
+    final state = _ComposerState();
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          // The menu opens above the composer, so keep it at the bottom.
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: MessageComposer(state: state, picker: picker),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byIcon(CupertinoIcons.plus));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Video'));
+      // Reading the file size and header needs real time.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+    expect(picker.source, ImageSource.camera);
+    expect(picker.maxDuration, greaterThan(const Duration(hours: 1)));
+    expect(find.text('recorded.MOV'), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.videocam), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('send-message')));
+    await tester.pumpAndSettle();
+    final sent = state.sentAttachments.single;
+    expect(sent.mediaType, 'video/quicktime');
+    expect(sent.size, 64);
+    expect(sent.sourcePath, clip.path);
+    expect(sent.deleteSourceAfterCopy, isTrue);
+  });
+
+  testWidgets('explains why the video camera did not open', (tester) async {
+    final state = _ComposerState();
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          // The menu opens above the composer, so keep it at the bottom.
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: MessageComposer(state: state, picker: _FakePicker(null)),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byIcon(CupertinoIcons.plus));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Video'));
+    await tester.pumpAndSettle();
+    expect(find.text('The user did not allow camera access.'), findsOneWidget);
   });
 
   testWidgets('send stops dictation and waits for its final text', (
@@ -174,6 +241,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(choice?.engine, 'claude');
     expect(choice?.mode, RemoteEngineSwitchMode.silent);
+  });
+
+  testWidgets('agent picker offers only connected providers', (tester) async {
+    const disconnected = 'Not connected · open Integrations on the computer';
+    const project = RemoteProject(id: 'p', name: 'Deck', dir: '/work/deck');
+    const states = {
+      'codex': 'active',
+      'claude': 'attention',
+      'grok': 'active',
+      'google': 'signed-out',
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showAgentEnginePicker(
+              context,
+              project,
+              integrationStates: Future.value(states),
+            ),
+            child: const Text('Agent'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Agent'));
+    await tester.pumpAndSettle();
+    expect(find.text(disconnected), findsOneWidget);
+    await tester.tap(find.text('Google AI'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('Choose agent'), findsOneWidget);
+    await tester.tap(find.text('Grok'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch to Grok?'), findsOneWidget);
   });
 
   testWidgets('browses nested remote folders instead of typing a path', (
@@ -267,8 +369,34 @@ void main() {
   });
 }
 
+class _FakePicker extends ImagePicker {
+  _FakePicker(this.video);
+
+  final XFile? video;
+  ImageSource? source;
+  Duration? maxDuration;
+
+  @override
+  Future<XFile?> pickVideo({
+    required ImageSource source,
+    CameraDevice preferredCameraDevice = CameraDevice.rear,
+    Duration? maxDuration,
+  }) async {
+    this.source = source;
+    this.maxDuration = maxDuration;
+    if (video == null) {
+      throw PlatformException(
+        code: 'camera_access_denied',
+        message: 'The user did not allow camera access.',
+      );
+    }
+    return video;
+  }
+}
+
 class _ComposerState extends DeckMobileState {
   String? sentText;
+  List<AttachmentDraft> sentAttachments = [];
 
   @override
   Future<void> enqueueMessage(
@@ -276,6 +404,7 @@ class _ComposerState extends DeckMobileState {
     List<AttachmentDraft> attachments,
   ) async {
     sentText = text;
+    sentAttachments = attachments;
   }
 }
 

@@ -8,43 +8,52 @@ class AgentEngineChoice {
   final RemoteEngineSwitchMode mode;
 }
 
-String projectEngine(RemoteProject project) =>
-    project.engine == 'claude' ? 'claude' : 'codex';
+String projectEngine(RemoteProject project) => project.agentEngine;
 
-String agentEngineLabel(String engine) =>
-    engine == 'claude' ? 'Claude Code' : 'Codex';
+String agentEngineLabel(String engine) => switch (engine) {
+  'claude' => 'Claude Code',
+  'grok' => 'Grok',
+  'google' => 'Google AI',
+  _ => 'Codex',
+};
+
+const _engineDetails = {
+  'codex': (CupertinoIcons.command, 'OpenAI · ChatGPT subscription'),
+  'claude': (CupertinoIcons.sparkles, 'Anthropic · Claude subscription'),
+  'grok': (CupertinoIcons.bolt, 'xAI · SuperGrok subscription'),
+  'google': (CupertinoIcons.globe, 'Google AI Pro / Ultra · Antigravity'),
+};
 
 Future<AgentEngineChoice?> showAgentEnginePicker(
   BuildContext context,
-  RemoteProject project,
-) async {
+  RemoteProject project, {
+  Future<Map<String, String>>? integrationStates,
+}) async {
   final current = projectEngine(project);
   final target = await showCupertinoModalPopup<String>(
     context: context,
-    builder: (context) => CupertinoActionSheet(
-      title: const Text('Choose agent'),
-      message: Text(
-        '${project.name} uses its own agent. You can carry the current conversation across.',
-      ),
-      actions: [
-        _engineAction(
-          context,
-          engine: 'codex',
-          current: current,
-          icon: CupertinoIcons.command,
-          subtitle: 'OpenAI · ChatGPT subscription',
+    builder: (context) => FutureBuilder(
+      future: integrationStates,
+      builder: (context, states) => CupertinoActionSheet(
+        title: const Text('Choose agent'),
+        message: Text(
+          '${project.name} uses its own agent. You can carry the current conversation across.',
         ),
-        _engineAction(
-          context,
-          engine: 'claude',
-          current: current,
-          icon: CupertinoIcons.sparkles,
-          subtitle: 'Anthropic · Claude subscription',
+        actions: [
+          for (final engine in agentEngines)
+            _engineAction(
+              context,
+              engine: engine,
+              current: current,
+              icon: _engineDetails[engine]!.$1,
+              subtitle: _engineDetails[engine]!.$2,
+              available: !states.hasData || _isConnected(states.data![engine]),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
         ),
-      ],
-      cancelButton: CupertinoActionSheetAction(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
       ),
     ),
   );
@@ -90,15 +99,18 @@ Future<AgentEngineChoice?> showAgentEnginePicker(
   return mode == null ? null : AgentEngineChoice(engine: target, mode: mode);
 }
 
-CupertinoActionSheetAction _engineAction(
+bool _isConnected(String? state) => state == 'active' || state == 'attention';
+
+Widget _engineAction(
   BuildContext context, {
   required String engine,
   required String current,
   required IconData icon,
   required String subtitle,
+  required bool available,
 }) {
   final selected = engine == current;
-  return CupertinoActionSheetAction(
+  final action = CupertinoActionSheetAction(
     isDefaultAction: selected,
     onPressed: () => Navigator.pop(context, engine),
     child: Row(
@@ -112,7 +124,9 @@ CupertinoActionSheetAction _engineAction(
               Text(agentEngineLabel(engine)),
               const SizedBox(height: 2),
               Text(
-                subtitle,
+                available
+                    ? subtitle
+                    : 'Not connected · open Integrations on the computer',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w400,
@@ -126,6 +140,9 @@ CupertinoActionSheetAction _engineAction(
       ],
     ),
   );
+  return available
+      ? action
+      : IgnorePointer(child: Opacity(opacity: 0.45, child: action));
 }
 
 class _TransferActionLabel extends StatelessWidget {

@@ -512,7 +512,11 @@ class _AgentStatusBar extends StatelessWidget {
   }
 
   Future<void> _switchAgent(BuildContext context, RemoteProject project) async {
-    final choice = await showAgentEnginePicker(context, project);
+    final choice = await showAgentEnginePicker(
+      context,
+      project,
+      integrationStates: state.activeComputer?.client.integrationStates(),
+    );
     if (choice == null || !context.mounted) return;
     try {
       await state.switchEngine(target: choice.engine, mode: choice.mode);

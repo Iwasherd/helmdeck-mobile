@@ -275,6 +275,9 @@ class RemoteAgentModel {
   final String name;
 }
 
+/// Agent engines of the desktop, in the order the phone shows them.
+const agentEngines = ['codex', 'claude', 'grok', 'google'];
+
 class RemoteProject {
   const RemoteProject({
     required this.id,
@@ -283,6 +286,8 @@ class RemoteProject {
     this.engine,
     this.model = '',
     this.codexModel = '',
+    this.grokModel = '',
+    this.googleModel = '',
     this.worktree = false,
     this.pending = 0,
     this.agentState = const RemoteAgentState(),
@@ -296,6 +301,8 @@ class RemoteProject {
       engine: json['engine'] as String?,
       model: json['model'] as String? ?? '',
       codexModel: json['codexModel'] as String? ?? '',
+      grokModel: json['grokModel'] as String? ?? '',
+      googleModel: json['googleModel'] as String? ?? '',
       worktree:
           json['worktree'] == true ||
           json['worktree'] is Map ||
@@ -313,7 +320,17 @@ class RemoteProject {
   final String? engine;
   final String model;
   final String codexModel;
-  String get selectedModel => engine == 'claude' ? model : codexModel;
+  final String grokModel;
+  final String googleModel;
+
+  /// A missing or unknown engine follows the desktop default: Codex.
+  String get agentEngine => agentEngines.contains(engine) ? engine! : 'codex';
+  String get selectedModel => switch (agentEngine) {
+    'claude' => model,
+    'grok' => grokModel,
+    'google' => googleModel,
+    _ => codexModel,
+  };
   final bool worktree;
   final int pending;
   final RemoteAgentState agentState;

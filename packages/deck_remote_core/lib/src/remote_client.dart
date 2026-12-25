@@ -308,6 +308,16 @@ class DeckRemoteClient {
     );
   }
 
+  /// Engine name to subscription state: `active`, `attention`, `signed-out` or
+  /// `not-installed`.
+  Future<Map<String, String>> integrationStates() async {
+    final result = await rpc('integrations.status');
+    return {
+      for (final item in (result as List).cast<Map>())
+        '${item['engine']}': '${item['state']}',
+    };
+  }
+
   Future<List<RemoteAgentModel>> agentModels(
     String projectId, {
     required String engine,

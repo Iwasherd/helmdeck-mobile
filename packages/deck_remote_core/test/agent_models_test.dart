@@ -2,6 +2,18 @@ import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('reads the engine and model of Grok and Google projects', () {
+    final grok = RemoteProject.fromJson({
+      'engine': 'grok',
+      'codexModel': 'other',
+      'grokModel': 'grok-4.6',
+    });
+    expect((grok.agentEngine, grok.selectedModel), ('grok', 'grok-4.6'));
+    final google = RemoteProject.fromJson({'engine': 'google'});
+    expect((google.agentEngine, google.selectedModel), ('google', ''));
+    expect(RemoteProject.fromJson({'engine': 'new'}).agentEngine, 'codex');
+  });
+
   test('project model is engine-specific and backwards compatible', () {
     expect(RemoteProject.fromJson({}).selectedModel, '');
     expect(

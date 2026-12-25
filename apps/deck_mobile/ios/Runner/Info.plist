@@ -27,11 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Helmdeck Mobile uses the camera to scan pairing codes and take photos for messages.</string>
+	<string>Helmdeck Mobile uses the camera to scan pairing codes and to take photos and record videos for messages.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Helmdeck Mobile lets you attach selected photos to messages.</string>
+	<string>Helmdeck Mobile lets you attach selected photos and videos to messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Helmdeck Mobile uses the microphone only while dictation is active.</string>
+	<string>Helmdeck Mobile uses the microphone for dictation and for the sound of videos that you record.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Helmdeck Mobile turns your speech into editable message text.</string>
 	<key>UIApplicationSceneManifest</key>

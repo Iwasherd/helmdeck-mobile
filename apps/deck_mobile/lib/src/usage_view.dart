@@ -237,6 +237,8 @@ class _UsageButtonState extends State<UsageButton> {
     _syncComputer();
     if (widget.state.activeComputer == null) return const SizedBox.shrink();
     final engine = widget.state.activeProject?.engine ?? 'claude';
+    // The desktop reads subscription limits of Claude and Codex only.
+    if (engine != 'claude' && engine != 'codex') return const SizedBox.shrink();
     final allWindows = _limits == null
         ? <UsageMap>[]
         : usageLimitWindows(_limits!, engine: engine);
