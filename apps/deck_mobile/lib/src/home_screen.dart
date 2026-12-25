@@ -3,14 +3,15 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'agent_sheet.dart';
 import 'app_state.dart';
 import 'changes_view.dart';
 import 'chat_view.dart';
 import 'files_view.dart';
 import 'pairing_screen.dart';
 import 'project_actions.dart';
+import 'tasks_view.dart';
 import 'terminal_view.dart';
-import 'usage_view.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({required this.state, super.key});
@@ -31,71 +32,26 @@ class HomeScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        leadingWidth: 52,
-        leading: CupertinoButton(
-          padding: const EdgeInsets.only(left: 14),
-          onPressed: () => showComputers(context),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Icon(
-                CupertinoIcons.device_laptop,
-                size: 24,
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-              Positioned(
-                right: -3,
-                bottom: -3,
-                child: _StatusDot(
-                  color: state.computerConnected
-                      ? const Color(0xff2ea66b)
-                      : Theme.of(context).colorScheme.error,
-                  size: 9,
-                ),
-              ),
-            ],
-          ),
-        ),
-        titleSpacing: 0,
+        titleSpacing: 16,
         title: GestureDetector(
           onTap: computer == null ? null : () => showProjects(context),
           behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          child: SizedBox(
+            height: 44,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Text(
-                        project?.name ?? 'Choose a project',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
-                      Text(
-                        computer?.name ?? 'Helmdeck Mobile',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          fontSize: 11,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    project?.name ?? 'Choose a project',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
                 Icon(
                   CupertinoIcons.chevron_down,
-                  size: 12,
+                  size: 13,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ],
@@ -103,28 +59,23 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
         actions: [
-          UsageButton(state: state),
           if (state.activeAgentState.busy)
             CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(44, 44),
               onPressed: state.interrupt,
               child: Icon(
                 CupertinoIcons.stop_circle,
-                size: 23,
+                size: 24,
+                semanticLabel: 'Stop agent',
                 color: Theme.of(context).colorScheme.error,
               ),
             ),
-          CupertinoButton(
-            padding: const EdgeInsets.only(left: 7, right: 14),
-            onPressed: state.computerConnected ? state.refreshActive : null,
-            child: Icon(
-              CupertinoIcons.refresh,
-              size: 22,
-              color: state.computerConnected
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+          AgentPill(
+            state: state,
+            onShowComputers: () => showComputers(context),
           ),
+          const SizedBox(width: 14),
         ],
       ),
       body: SafeArea(
@@ -142,9 +93,10 @@ class HomeScreen extends StatelessWidget {
                     nextCursor: chat?.nextCursor,
                     loading: chat?.loading ?? false,
                   ),
-                  FilesView(state: state, projectKey: refreshKey),
+                  TasksView(state: state),
                   ChangesView(state: state, projectKey: refreshKey),
-                  if (state.tabIndex == 3)
+                  FilesView(state: state, projectKey: refreshKey),
+                  if (state.tabIndex == 4)
                     ProjectTerminalView(
                       key: ValueKey(state.activeChatKey),
                       session: computer!.terminalFor(project.id),
@@ -154,42 +106,7 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
       ),
-      bottomNavigationBar: project == null
-          ? null
-          : CupertinoTabBar(
-              currentIndex: state.tabIndex,
-              onTap: (index) {
-                HapticFeedback.selectionClick();
-                state.setTab(index);
-              },
-              activeColor: Theme.of(context).colorScheme.primary,
-              inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.surface.withValues(alpha: 0.96),
-              border: const Border(),
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(CupertinoIcons.chat_bubble_2),
-                  activeIcon: Icon(CupertinoIcons.chat_bubble_2_fill),
-                  label: 'Chat',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(CupertinoIcons.folder),
-                  activeIcon: Icon(CupertinoIcons.folder_fill),
-                  label: 'Files',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(CupertinoIcons.doc_text),
-                  activeIcon: Icon(CupertinoIcons.doc_text_fill),
-                  label: 'Changes',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.terminal),
-                  label: 'Terminal',
-                ),
-              ],
-            ),
+      bottomNavigationBar: project == null ? null : _TabBar(state: state),
     );
   }
 
@@ -261,7 +178,7 @@ class HomeScreen extends StatelessWidget {
                           bottom: -2,
                           child: _StatusDot(
                             color: computer.connected
-                                ? const Color(0xff2ea66b)
+                                ? Theme.of(context).colorScheme.tertiary
                                 : Theme.of(context).colorScheme.error,
                           ),
                         ),
@@ -465,6 +382,76 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
+class _TabBar extends StatelessWidget {
+  const _TabBar({required this.state});
+
+  static const _tabs = [
+    ('Chat', CupertinoIcons.chat_bubble_2, CupertinoIcons.chat_bubble_2_fill),
+    ('Tasks', CupertinoIcons.square_list, CupertinoIcons.square_list_fill),
+    ('Changes', CupertinoIcons.doc_text, CupertinoIcons.doc_text_fill),
+    ('Files', CupertinoIcons.folder, CupertinoIcons.folder_fill),
+    ('Terminal', Icons.terminal, Icons.terminal),
+  ];
+
+  final DeckMobileState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: Row(
+        children: [
+          for (final (index, (label, icon, activeIcon)) in _tabs.indexed)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: index == state.tabIndex,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    state.setTab(index);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          index == state.tabIndex ? activeIcon : icon,
+                          size: 22,
+                          color: index == state.tabIndex
+                              ? colors.onSurface
+                              : colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          label,
+                          maxLines: 1,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                fontSize: 11,
+                                fontWeight: index == state.tabIndex
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: index == state.tabIndex
+                                    ? colors.onSurface
+                                    : colors.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ProjectStatus extends StatelessWidget {
   const _ProjectStatus({required this.agent});
 
@@ -480,7 +467,7 @@ class _ProjectStatus extends StatelessWidget {
     }
     return _StatusDot(
       color: agent.connected
-          ? const Color(0xff2ea66b)
+          ? Theme.of(context).colorScheme.tertiary
           : Theme.of(context).colorScheme.outline,
     );
   }
@@ -522,10 +509,11 @@ class _QuestionBadge extends StatelessWidget {
 }
 
 class _StatusDot extends StatelessWidget {
-  const _StatusDot({required this.color, this.size = 10});
+  const _StatusDot({required this.color});
+
+  static const double size = 10;
 
   final Color color;
-  final double size;
 
   @override
   Widget build(BuildContext context) {

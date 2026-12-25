@@ -6,12 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'app_state.dart';
-import 'agent_engine_picker.dart';
-import 'agent_model_picker.dart';
 import 'message_composer.dart';
 import 'chat_links.dart';
 import 'message_content.dart';
 import 'question_card.dart';
+import 'tasks_view.dart';
 
 class ChatView extends StatefulWidget {
   const ChatView({
@@ -38,7 +37,7 @@ class ChatView extends StatefulWidget {
 class _ChatViewState extends State<ChatView> {
   final scrollController = ScrollController();
   final Set<String> expandedTools = {};
-  bool toolsVisible = false;
+  final Set<String> expandedGroups = {};
   bool awayFromBottom = false;
   int unseenRecords = 0;
   ChatFileSource? fileSource;
@@ -60,7 +59,7 @@ class _ChatViewState extends State<ChatView> {
         _questionIds(oldWidget.questions) != _questionIds(widget.questions);
     if (projectChanged) {
       expandedTools.clear();
-      toolsVisible = false;
+      expandedGroups.clear();
       unseenRecords = 0;
       awayFromBottom = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => jumpToBottom());
@@ -108,13 +107,63 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  void showAllTools() {
-    setState(() {
-      toolsVisible = true;
-      expandedTools.addAll(
-        widget.records.where((record) => record.kind == 'tool').map(_recordKey),
+  /// Messages stay single; consecutive agent actions become one group.
+  List<List<ChatRecord>> get _entries {
+    final entries = <List<ChatRecord>>[];
+    for (final record in widget.records) {
+      final tool = record.kind == 'tool';
+      if (tool && entries.isNotEmpty && entries.last.last.kind == 'tool') {
+        entries.last.add(record);
+      } else {
+        entries.add([record]);
+      }
+    }
+    return entries;
+  }
+
+  Widget _toggleSet(
+    Set<String> open,
+    String key,
+    Widget Function(VoidCallback) build,
+  ) => build(
+    () => setState(() {
+      if (!open.remove(key)) open.add(key);
+    }),
+  );
+
+  Widget _entry(List<ChatRecord> entry) {
+    final key = _recordKey(entry.first);
+    if (entry.first.kind != 'tool') {
+      return ChatRecordView(
+        key: ValueKey(key),
+        record: entry.first,
+        fileSource: fileSource,
       );
-    });
+    }
+    return _toggleSet(
+      expandedGroups,
+      key,
+      (toggle) => _ToolGroup(
+        key: ValueKey('group-$key'),
+        records: entry,
+        expanded: expandedGroups.contains(key),
+        onToggle: toggle,
+        child: Column(
+          children: [
+            for (final record in entry)
+              _toggleSet(
+                expandedTools,
+                _recordKey(record),
+                (toggleTool) => ChatRecordView(
+                  record: record,
+                  toolExpanded: expandedTools.contains(_recordKey(record)),
+                  onToggleTool: toggleTool,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -127,29 +176,9 @@ class _ChatViewState extends State<ChatView> {
         fileSource?.project.id != project.id) {
       fileSource = ChatFileSource(computer: computer, project: project);
     }
-    final tools = widget.records
-        .where((record) => record.kind == 'tool')
-        .length;
-    final visibleRecords = toolsVisible
-        ? widget.records
-        : widget.records.where((record) => record.kind != 'tool').toList();
-    final allToolsExpanded = tools > 0 && expandedTools.length >= tools;
+    final entries = _entries;
     return Column(
       children: [
-        _AgentStatusBar(state: widget.state),
-        if (tools > 0)
-          _ActivitySummary(
-            count: tools,
-            visible: toolsVisible,
-            allExpanded: allToolsExpanded,
-            onToggleVisibility: () => setState(() {
-              toolsVisible = !toolsVisible;
-              if (!toolsVisible) expandedTools.clear();
-            }),
-            onToggleExpansion: allToolsExpanded
-                ? () => setState(expandedTools.clear)
-                : showAllTools,
-          ),
         Expanded(
           child: Stack(
             children: [
@@ -160,11 +189,10 @@ class _ChatViewState extends State<ChatView> {
               else
                 ListView.builder(
                   controller: scrollController,
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 28),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  itemCount:
-                      visibleRecords.length + widget.questions.length + 1,
+                  itemCount: entries.length + widget.questions.length + 1,
                   itemBuilder: (context, index) {
                     if (index == 0) {
                       if (widget.nextCursor == null) {
@@ -194,25 +222,11 @@ class _ChatViewState extends State<ChatView> {
                       );
                     }
                     final contentIndex = index - 1;
-                    if (contentIndex < visibleRecords.length) {
-                      final record = visibleRecords[contentIndex];
-                      final key = _recordKey(record);
-                      return ChatRecordView(
-                        key: ValueKey(key),
-                        record: record,
-                        fileSource: fileSource,
-                        toolExpanded: expandedTools.contains(key),
-                        onToggleTool: record.kind == 'tool'
-                            ? () => setState(() {
-                                if (!expandedTools.remove(key)) {
-                                  expandedTools.add(key);
-                                }
-                              })
-                            : null,
-                      );
+                    if (contentIndex < entries.length) {
+                      return _entry(entries[contentIndex]);
                     }
                     final question =
-                        widget.questions[contentIndex - visibleRecords.length];
+                        widget.questions[contentIndex - entries.length];
                     return RemoteQuestionCard(
                       key: ValueKey(question.requestId),
                       request: question,
@@ -235,6 +249,7 @@ class _ChatViewState extends State<ChatView> {
             ],
           ),
         ),
+        PinnedTaskStrip(state: widget.state),
         MessageComposer(state: widget.state),
       ],
     );
@@ -257,78 +272,64 @@ class _ChatViewState extends State<ChatView> {
       questions.map((question) => question.requestId).join('|');
 }
 
-class _ActivitySummary extends StatelessWidget {
-  const _ActivitySummary({
-    required this.count,
-    required this.visible,
-    required this.allExpanded,
-    required this.onToggleVisibility,
-    required this.onToggleExpansion,
+/// Actions of the agent between two messages, folded into one line.
+class _ToolGroup extends StatelessWidget {
+  const _ToolGroup({
+    required this.records,
+    required this.expanded,
+    required this.onToggle,
+    required this.child,
+    super.key,
   });
 
-  final int count;
-  final bool visible;
-  final bool allExpanded;
-  final VoidCallback onToggleVisibility;
-  final VoidCallback onToggleExpansion;
+  final List<ChatRecord> records;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      height: 38,
-      padding: const EdgeInsets.only(left: 14, right: 6),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.16),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onToggleVisibility,
-              child: Row(
-                children: [
-                  Icon(
-                    CupertinoIcons.hammer,
-                    size: 14,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    '$count action${count == 1 ? '' : 's'}',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(
-                    visible
-                        ? CupertinoIcons.chevron_up
-                        : CupertinoIcons.chevron_down,
-                    size: 11,
-                    color: colors.onSurfaceVariant,
-                  ),
+    final running = records.any((record) => record.raw['status'] == 'pending');
+    final failed = records
+        .where((record) => record.raw['status'] == 'error')
+        .length;
+    final count = records.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggle,
+          child: SizedBox(
+            height: 36,
+            child: Row(
+              children: [
+                if (running) ...[
+                  const CupertinoActivityIndicator(radius: 7),
+                  const SizedBox(width: 8),
                 ],
-              ),
+                Text(
+                  '$count action${count == 1 ? '' : 's'}'
+                  '${failed > 0 ? ' · $failed failed' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Icon(
+                  expanded
+                      ? CupertinoIcons.chevron_up
+                      : CupertinoIcons.chevron_right,
+                  size: 11,
+                  color: colors.onSurfaceVariant,
+                ),
+              ],
             ),
           ),
-          CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(42, 34),
-            onPressed: visible ? onToggleExpansion : onToggleVisibility,
-            child: Text(
-              visible
-                  ? allExpanded
-                        ? 'Collapse all'
-                        : 'Expand all'
-                  : 'Show',
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-        ],
-      ),
+        ),
+        if (expanded) child,
+      ],
     );
   }
 }
@@ -342,7 +343,6 @@ class _ScrollToLatestButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -355,7 +355,7 @@ class _ScrollToLatestButton extends StatelessWidget {
             height: 38,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: dark ? const Color(0xee2c2c2e) : const Color(0xeef2f2f7),
+              color: colors.surfaceContainerHigh,
               border: Border.all(color: Theme.of(context).dividerColor),
               boxShadow: const [
                 BoxShadow(
@@ -399,156 +399,6 @@ class _ScrollToLatestButton extends StatelessWidget {
   }
 }
 
-class _AgentStatusBar extends StatelessWidget {
-  const _AgentStatusBar({required this.state});
-
-  final DeckMobileState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final agent = state.activeAgentState;
-    final project = state.activeProject;
-    final computerOnline = state.computerConnected;
-    final switching = state.activeEngineSwitching;
-    final switchTarget = state.activeEngineSwitchTarget;
-    final engine = project == null ? 'codex' : projectEngine(project);
-    final engineLabel = agentEngineLabel(engine);
-    final color = !computerOnline || !agent.connected
-        ? colors.error
-        : agent.busy || switching
-        ? colors.primary
-        : const Color(0xff2ea66b);
-    final label = switching
-        ? 'Switching to ${agentEngineLabel(switchTarget ?? engine)}…'
-        : !computerOnline
-        ? 'Computer offline'
-        : !agent.connected
-        ? 'Agent disconnected'
-        : agent.busy
-        ? _agentLabel(agent.status)
-        : 'Agent connected';
-    return GestureDetector(
-      onTap: computerOnline && !agent.connected ? state.startAgent : null,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: double.infinity,
-        height: 66,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(color: colors.surface),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  if (project != null)
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(horizontal: 7),
-                      minimumSize: const Size(0, 30),
-                      onPressed: computerOnline && !switching
-                          ? () => _switchAgent(context, project)
-                          : null,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            engineLabel,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: switching
-                                      ? colors.onSurfaceVariant
-                                      : colors.primary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                          const SizedBox(width: 3),
-                          Icon(
-                            CupertinoIcons.chevron_up_chevron_down,
-                            size: 11,
-                            color: switching
-                                ? colors.onSurfaceVariant
-                                : colors.primary,
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (agent.busy || switching)
-                    CupertinoActivityIndicator(radius: 8, color: color)
-                  else if (computerOnline && !agent.connected)
-                    Text(
-                      'Start',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            AgentModelButton(state: state),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _switchAgent(BuildContext context, RemoteProject project) async {
-    final choice = await showAgentEnginePicker(
-      context,
-      project,
-      integrationStates: state.activeComputer?.client.integrationStates(),
-    );
-    if (choice == null || !context.mounted) return;
-    try {
-      await state.switchEngine(target: choice.engine, mode: choice.mode);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-          content: Text('Switched to ${agentEngineLabel(choice.engine)}'),
-        ),
-      );
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(error.toString().replaceFirst('Bad state: ', '')),
-        ),
-      );
-    }
-  }
-
-  String _agentLabel(String status) {
-    return switch (status) {
-      'queued' => 'Message accepted · agent is starting',
-      'responding' => 'Agent is working',
-      'interrupted' => 'Agent interrupted',
-      _ => 'Agent is working',
-    };
-  }
-}
-
 class ChatRecordView extends StatelessWidget {
   const ChatRecordView({
     required this.record,
@@ -578,7 +428,6 @@ class ChatRecordView extends StatelessWidget {
     final isError = raw['cls'] == 'error';
     final text = recordText(record);
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final files = fileSource == null
         ? <ChatFileReference>[]
         : chatFileReferences(
@@ -596,15 +445,13 @@ class ChatRecordView extends StatelessWidget {
         ),
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: isUser
-            ? const EdgeInsets.symmetric(horizontal: 13, vertical: 9)
+            ? const EdgeInsets.fromLTRB(14, 10, 14, 2)
             : const EdgeInsets.symmetric(horizontal: 2, vertical: 7),
         decoration: isUser || isError
             ? BoxDecoration(
                 color: isError
                     ? colors.errorContainer
-                    : dark
-                    ? const Color(0xff0a5c3b)
-                    : const Color(0xff248a3d),
+                    : colors.primaryContainer,
                 borderRadius: isUser
                     ? const BorderRadius.only(
                         topLeft: Radius.circular(18),
@@ -635,50 +482,61 @@ class ChatRecordView extends StatelessWidget {
             ),
             for (final file in files)
               ChatFileCard(file: file, source: fileSource!),
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      raw['model']?.toString() ?? '',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: isUser
-                            ? Colors.white.withValues(alpha: 0.62)
-                            : colors.onSurfaceVariant.withValues(alpha: 0.72),
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                  if (text.isNotEmpty) ...[
-                    IconButton(
-                      tooltip: 'Copy message',
-                      icon: const Icon(Icons.copy_outlined, size: 16),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () =>
-                          copyChatText(context, chatPlainText(text)),
-                      color: isUser ? Colors.white70 : colors.onSurfaceVariant,
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Message options',
-                      iconSize: 18,
-                      iconColor: isUser
-                          ? Colors.white70
-                          : colors.onSurfaceVariant,
-                      onSelected: (_) => copyChatText(context, text),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'markdown',
-                          child: Text('Copy Markdown'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
+            if (text.isNotEmpty && raw['streaming'] != true)
+              _MessageFooter(text: text, model: raw['model']?.toString() ?? ''),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _MessageFooter extends StatelessWidget {
+  const _MessageFooter({required this.text, required this.model});
+
+  final String text;
+  final String model;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 32,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              model,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontSize: 11,
+              ),
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: 'Copy message',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => copyChatText(context, chatPlainText(text)),
+              onLongPress: () => copyChatText(context, text),
+              child: SizedBox(
+                width: 44,
+                height: 32,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Icon(
+                    Icons.copy_outlined,
+                    size: 15,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -700,12 +558,11 @@ class _ToolCard extends StatelessWidget {
     final raw = record.raw;
     final status = raw['status']?.toString() ?? 'pending';
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final summary = _toolSummary(raw['input']);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xff1c1c1e) : Colors.white,
+        color: colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
       ),
       clipBehavior: Clip.antiAlias,
@@ -831,7 +688,7 @@ class _ToolStatusIcon extends StatelessWidget {
       size: 18,
       color: status == 'error'
           ? Theme.of(context).colorScheme.error
-          : const Color(0xff2ea66b),
+          : Theme.of(context).colorScheme.tertiary,
     );
   }
 }
@@ -882,7 +739,7 @@ class _MiniDiff extends StatelessWidget {
           return Container(
             width: double.infinity,
             color: addition
-                ? const Color(0xff2ea66b).withValues(alpha: 0.13)
+                ? Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.13)
                 : deletion
                 ? colors.error.withValues(alpha: 0.12)
                 : colors.surfaceContainerHighest,
@@ -943,13 +800,9 @@ MarkdownStyleSheet _markdownStyle(
 }) {
   final theme = Theme.of(context);
   final colors = theme.colorScheme;
-  final foreground = isUser ? Colors.white : colors.onSurface;
+  final foreground = isUser ? colors.onPrimaryContainer : colors.onSurface;
   return MarkdownStyleSheet.fromTheme(theme).copyWith(
-    p: theme.textTheme.bodyLarge?.copyWith(
-      color: foreground,
-      fontSize: 17,
-      height: 1.38,
-    ),
+    p: theme.textTheme.bodyLarge?.copyWith(color: foreground, height: 1.42),
     h1: theme.textTheme.headlineSmall?.copyWith(
       color: foreground,
       fontWeight: FontWeight.w700,
@@ -963,7 +816,7 @@ MarkdownStyleSheet _markdownStyle(
       fontWeight: FontWeight.w700,
     ),
     a: theme.textTheme.bodyLarge?.copyWith(
-      color: isUser ? const Color(0xffd1f7df) : colors.primary,
+      color: colors.primary,
       decoration: TextDecoration.underline,
     ),
     listBullet: theme.textTheme.bodyLarge?.copyWith(
@@ -973,22 +826,17 @@ MarkdownStyleSheet _markdownStyle(
     code: theme.textTheme.bodyMedium?.copyWith(
       fontFamily: 'monospace',
       color: foreground,
-      backgroundColor: isUser
-          ? Colors.black.withValues(alpha: 0.2)
-          : colors.surfaceContainerHighest,
+      backgroundColor: colors.surfaceContainerHighest,
     ),
     codeblockDecoration: BoxDecoration(
-      color: isUser
-          ? Colors.black.withValues(alpha: 0.2)
-          : colors.surfaceContainerHighest,
+      color: colors.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(10),
-      border: Border.all(
-        color: isUser
-            ? Colors.white.withValues(alpha: 0.14)
-            : colors.outlineVariant,
-      ),
     ),
     codeblockPadding: const EdgeInsets.all(12),
+    blockSpacing: 10,
+    tableHead: theme.textTheme.titleSmall?.copyWith(color: foreground),
+    tableBody: theme.textTheme.bodyMedium?.copyWith(color: foreground),
+    tableHeadAlign: TextAlign.left,
     blockquoteDecoration: BoxDecoration(
       color: colors.surfaceContainerLow,
       border: Border(left: BorderSide(color: colors.primary, width: 3)),
@@ -997,8 +845,10 @@ MarkdownStyleSheet _markdownStyle(
     horizontalRuleDecoration: BoxDecoration(
       border: Border(top: BorderSide(color: colors.outlineVariant)),
     ),
-    tableBorder: TableBorder.all(color: colors.outlineVariant),
-    tableCellsPadding: const EdgeInsets.all(8),
+    tableBorder: TableBorder(
+      horizontalInside: BorderSide(color: colors.outlineVariant),
+    ),
+    tableCellsPadding: const EdgeInsets.fromLTRB(0, 9, 12, 9),
   );
 }
 

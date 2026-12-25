@@ -6,7 +6,6 @@ import 'package:deck_mobile/src/terminal_session.dart';
 import 'package:deck_mobile/src/terminal_view.dart';
 import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -40,12 +39,7 @@ void main() {
       );
       await tester.pump();
       expect(client.calls.where((call) => call.$1 == 'term.open'), isEmpty);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(CupertinoTabBar),
-          matching: find.text('Terminal'),
-        ),
-      );
+      await tester.tap(find.text('Terminal'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       expect(find.byType(ProjectTerminalView), findsOneWidget);
@@ -54,19 +48,9 @@ void main() {
         hasLength(1),
       );
       client.output('project-1', 'saved output');
-      await tester.tap(
-        find.descendant(
-          of: find.byType(CupertinoTabBar),
-          matching: find.text('Chat'),
-        ),
-      );
+      await tester.tap(find.text('Chat'));
       await tester.pump();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(CupertinoTabBar),
-          matching: find.text('Terminal'),
-        ),
-      );
+      await tester.tap(find.text('Terminal'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       expect(

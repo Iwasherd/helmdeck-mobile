@@ -359,6 +359,7 @@ class DeckRemoteClient {
     List<JsonMap> attachments = const [],
     String clientMessageId = '',
     bool force = false,
+    String taskId = '',
   }) async {
     await rpc('chat.send', {
       'projectId': projectId,
@@ -366,7 +367,48 @@ class DeckRemoteClient {
       'attachments': attachments,
       'clientMessageId': clientMessageId,
       'force': force,
+      if (taskId.isNotEmpty) 'taskId': taskId,
     });
+  }
+
+  Future<RemoteTaskBoard> tasks(String projectId) =>
+      _taskBoard('tasks.list', {'projectId': projectId});
+
+  Future<RemoteTaskBoard> updateTask(
+    String projectId,
+    String taskId,
+    JsonMap patch,
+  ) => _taskBoard('tasks.update', {
+    'projectId': projectId,
+    'taskId': taskId,
+    'patch': patch,
+  });
+
+  Future<RemoteTaskBoard> removeTask(String projectId, String taskId) =>
+      _taskBoard('tasks.remove', {'projectId': projectId, 'taskId': taskId});
+
+  /// The conversation of one task; it stays complete when the chat moves on.
+  Future<List<ChatRecord>> taskMessages(String projectId, String taskId) async {
+    final result = await rpc('tasks.messages', {
+      'projectId': projectId,
+      'taskId': taskId,
+    });
+    return ((result as Map)['messages'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (row) => ChatRecord({
+            'id': row['id'],
+            'kind': 'bubble',
+            'cls': row['role'],
+            'text': row['text'],
+          }),
+        )
+        .toList();
+  }
+
+  Future<RemoteTaskBoard> _taskBoard(String method, JsonMap params) async {
+    final result = await rpc(method, params);
+    return RemoteTaskBoard.fromJson((result as Map).cast<String, Object?>());
   }
 
   Future<void> interrupt(String projectId) async {

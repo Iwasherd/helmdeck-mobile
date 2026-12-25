@@ -419,7 +419,9 @@ class DiffLineTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final background = switch (line.kind) {
-      DiffLineKind.addition => const Color(0xff2ea66b).withValues(alpha: 0.13),
+      DiffLineKind.addition => Theme.of(
+        context,
+      ).colorScheme.tertiary.withValues(alpha: 0.13),
       DiffLineKind.deletion => colors.error.withValues(alpha: 0.12),
       DiffLineKind.hunk => colors.primaryContainer.withValues(alpha: 0.55),
       DiffLineKind.header => colors.surfaceContainerHighest,
@@ -480,9 +482,9 @@ class _StatusBadge extends StatelessWidget {
         ? '?'
         : status.substring(0, 1);
     final color = switch (letter) {
-      'A' => const Color(0xff2ea66b),
+      'A' => Theme.of(context).colorScheme.tertiary,
       'D' => Theme.of(context).colorScheme.error,
-      'R' => Theme.of(context).colorScheme.tertiary,
+      'R' => Theme.of(context).colorScheme.secondary,
       '?' => Theme.of(context).colorScheme.primary,
       _ => const Color(0xffd28b22),
     };

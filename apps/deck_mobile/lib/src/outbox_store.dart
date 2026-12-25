@@ -70,6 +70,7 @@ class QueuedMessage {
     required this.createdAt,
     this.status = OutboxStatus.queued,
     this.error = '',
+    this.taskId = '',
   });
 
   factory QueuedMessage.fromJson(Map<String, Object?> json) {
@@ -94,6 +95,7 @@ class QueuedMessage {
           ? OutboxStatus.queued
           : persisted,
       error: json['error'] as String? ?? '',
+      taskId: json['taskId'] as String? ?? '',
     );
   }
 
@@ -106,6 +108,9 @@ class QueuedMessage {
   final OutboxStatus status;
   final String error;
 
+  /// The board task this message is about, empty for the project chat.
+  final String taskId;
+
   QueuedMessage copyWith({OutboxStatus? status, String? error}) {
     return QueuedMessage(
       id: id,
@@ -116,6 +121,7 @@ class QueuedMessage {
       createdAt: createdAt,
       status: status ?? this.status,
       error: error ?? this.error,
+      taskId: taskId,
     );
   }
 
@@ -128,6 +134,7 @@ class QueuedMessage {
     'createdAt': createdAt.toIso8601String(),
     'status': status.name,
     'error': error,
+    if (taskId.isNotEmpty) 'taskId': taskId,
   };
 }
 
@@ -171,6 +178,7 @@ class OutboxStore {
     required String projectId,
     required String text,
     required List<AttachmentDraft> attachments,
+    String taskId = '',
   }) async {
     final id = _newId();
     final root = await _directory();
@@ -215,6 +223,7 @@ class OutboxStore {
       text: text.trim(),
       attachments: stored,
       createdAt: DateTime.now(),
+      taskId: taskId,
     );
     _messages.add(message);
     await _persist();

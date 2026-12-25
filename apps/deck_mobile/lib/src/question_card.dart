@@ -126,20 +126,12 @@ class _RemoteQuestionCardState extends State<RemoteQuestionCard> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xff1c1c1e) : Colors.white,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.22 : 0.07),
-            blurRadius: 18,
-            offset: const Offset(0, 7),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -202,7 +194,6 @@ class _QuestionSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
@@ -231,9 +222,7 @@ class _QuestionSection extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: selected.contains(option.label)
                         ? colors.primary.withValues(alpha: 0.13)
-                        : dark
-                        ? const Color(0xff2c2c2e)
-                        : const Color(0xfff2f2f7),
+                        : colors.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(12),
                     border: selected.contains(option.label)
                         ? Border.all(color: colors.primary, width: 1.2)

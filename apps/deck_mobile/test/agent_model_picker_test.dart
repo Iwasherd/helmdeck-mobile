@@ -50,7 +50,7 @@ void main() {
         'model': 'better',
       });
       expect(state.computer.activeProject!.selectedModel, 'better');
-      expect(find.text('Model: better'), findsOneWidget);
+      expect(find.text('better'), findsOneWidget);
     },
   );
 
@@ -83,7 +83,8 @@ void main() {
     await open(tester);
     expect(client.calls.first.$2['engine'], 'claude');
     expect(find.text('Claude Code model'), findsOneWidget);
-    expect(find.text('old-claude'), findsOneWidget);
+    // The button under the sheet and the current choice inside it.
+    expect(find.text('old-claude'), findsNWidgets(2));
     expect(find.text('old-codex'), findsNothing);
     await tester.tap(find.text('Better model'));
     await tester.pumpAndSettle();
@@ -192,7 +193,8 @@ void main() {
       client.models = [];
       await open(tester);
       expect(find.textContaining('No models returned'), findsOneWidget);
-      expect(find.text('old'), findsOneWidget);
+      // The button under the sheet and the current choice inside it.
+      expect(find.text('old'), findsNWidgets(2));
       expect(find.text('Default'), findsOneWidget);
     },
   );

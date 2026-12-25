@@ -807,7 +807,6 @@ class _FormSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: Column(
@@ -821,14 +820,13 @@ class _FormSection extends StatelessWidget {
                 color: colors.onSurfaceVariant,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                letterSpacing: 0.2,
               ),
             ),
           ),
           Container(
             width: double.infinity,
             decoration: BoxDecoration(
-              color: dark ? const Color(0xff1c1c1e) : Colors.white,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
               borderRadius: BorderRadius.circular(14),
             ),
             clipBehavior: Clip.antiAlias,

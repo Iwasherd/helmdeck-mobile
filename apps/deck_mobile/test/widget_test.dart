@@ -396,13 +396,16 @@ class _FakePicker extends ImagePicker {
 
 class _ComposerState extends DeckMobileState {
   String? sentText;
+  String? sentTaskId;
   List<AttachmentDraft> sentAttachments = [];
 
   @override
   Future<void> enqueueMessage(
     String text,
-    List<AttachmentDraft> attachments,
-  ) async {
+    List<AttachmentDraft> attachments, {
+    String taskId = '',
+  }) async {
+    sentTaskId = taskId;
     sentText = text;
     sentAttachments = attachments;
   }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:deck_remote_core/deck_remote_core.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -20,10 +21,14 @@ class MessageComposer extends StatefulWidget {
     required this.state,
     this.dictation,
     this.picker,
+    this.task,
     super.key,
   });
 
   final DeckMobileState state;
+
+  /// Messages go to this board task instead of the project chat.
+  final RemoteTask? task;
   final DictationEngine? dictation;
   final ImagePicker? picker;
 
@@ -204,7 +209,11 @@ class _MessageComposerState extends State<MessageComposer> {
     try {
       if (voicePressed) await finishDictationBeforeSend();
       if (text.text.trim().isEmpty && attachments.isEmpty) return;
-      await widget.state.enqueueMessage(text.text, List.of(attachments));
+      await widget.state.enqueueMessage(
+        text.text,
+        List.of(attachments),
+        taskId: widget.task?.id ?? '',
+      );
       HapticFeedback.lightImpact();
       text.clear();
       attachments.clear();
@@ -338,7 +347,6 @@ class _MessageComposerState extends State<MessageComposer> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final queue = widget.state.activeOutbox;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       color: colors.surface.withValues(alpha: 0.96),
       child: SafeArea(
@@ -371,14 +379,8 @@ class _MessageComposerState extends State<MessageComposer> {
               child: Container(
                 constraints: const BoxConstraints(minHeight: 50),
                 decoration: BoxDecoration(
-                  color: dark ? const Color(0xff1c1c1e) : Colors.white,
+                  color: colors.surfaceContainer,
                   borderRadius: BorderRadius.circular(25),
-                  border: Border.all(
-                    color: dark
-                        ? Colors.white.withValues(alpha: 0.13)
-                        : Colors.black.withValues(alpha: 0.12),
-                    width: 0.7,
-                  ),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -412,7 +414,9 @@ class _MessageComposerState extends State<MessageComposer> {
                               ? 'Switching agent…'
                               : widget.state.activeAgentState.busy
                               ? 'Message will be queued'
-                              : 'Message',
+                              : widget.task == null
+                              ? 'Message'
+                              : 'Message about ${widget.task!.label}',
                           filled: false,
                           isDense: true,
                           contentPadding: const EdgeInsets.fromLTRB(
@@ -802,7 +806,9 @@ class _AttachmentPopoverState extends State<_AttachmentPopover>
               width: 286,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: dark ? const Color(0xe61c1c1e) : const Color(0xe6f2f2f7),
+                color: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHigh.withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(26),
                 border: Border.all(
                   color: dark
@@ -865,7 +871,6 @@ class _AttachmentMenuItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return CupertinoButton(
       padding: EdgeInsets.zero,
       minimumSize: const Size(0, 66),
@@ -878,7 +883,7 @@ class _AttachmentMenuItem extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: dark ? const Color(0xff2c2c2e) : Colors.white,
+              color: colors.surfaceContainerHighest,
             ),
             child: Icon(icon, size: 25, color: colors.onSurface),
           ),
@@ -906,12 +911,11 @@ class _AttachmentChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       constraints: const BoxConstraints(maxWidth: 190),
       padding: const EdgeInsets.fromLTRB(10, 5, 4, 5),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xff2c2c2e) : const Color(0xffe5e5ea),
+        color: colors.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(13),
       ),
       child: Row(

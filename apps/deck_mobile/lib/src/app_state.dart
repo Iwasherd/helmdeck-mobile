@@ -51,6 +51,10 @@ class RemoteChatState {
   int revision = 0;
   int eventSequence = 0;
   RemoteAgentState agentState = const RemoteAgentState();
+
+  /// null until the desktop sends the task board.
+  RemoteTaskBoard? board;
+  String boardError = '';
 }
 
 class RemoteComputerSession {
@@ -414,12 +418,70 @@ class DeckMobileState extends ChangeNotifier {
         }
       }
       computer.error = '';
+      await _loadTasks(computer, project.id);
     } catch (error) {
       computer.error = _errorText(error);
     } finally {
       chat.loading = false;
       notifyListeners();
     }
+  }
+
+  RemoteTaskBoard get activeBoard =>
+      activeChat?.board ?? const RemoteTaskBoard();
+
+  Future<void> loadTasks() async {
+    final computer = activeComputer;
+    final project = activeProject;
+    if (computer == null || project == null || !computer.connected) return;
+    await _loadTasks(computer, project.id);
+    notifyListeners();
+  }
+
+  Future<void> _loadTasks(
+    RemoteComputerSession computer,
+    String projectId,
+  ) async {
+    final chat = computer.chatFor(projectId);
+    try {
+      chat.board = await computer.client.tasks(projectId);
+      chat.boardError = '';
+    } catch (error) {
+      final message = _errorText(error);
+      chat.boardError = message.contains('Unsupported remote method')
+          ? 'Update and restart Helmdeck on this computer to use tasks.'
+          : message;
+    }
+  }
+
+  Future<List<ChatRecord>> taskMessages(String taskId) async {
+    final computer = activeComputer;
+    final project = activeProject;
+    if (computer == null || project == null) return const [];
+    return computer.client.taskMessages(project.id, taskId);
+  }
+
+  Future<void> updateTask(String taskId, JsonMap patch) => _changeBoard(
+    (client, projectId) => client.updateTask(projectId, taskId, patch),
+  );
+
+  Future<void> removeTask(String taskId) =>
+      _changeBoard((client, projectId) => client.removeTask(projectId, taskId));
+
+  Future<void> _changeBoard(
+    Future<RemoteTaskBoard> Function(DeckRemoteClient client, String projectId)
+    change,
+  ) async {
+    final computer = activeComputer;
+    final project = activeProject;
+    if (computer == null || project == null || !computer.connected) {
+      throw StateError('Computer is offline');
+    }
+    computer.chatFor(project.id).board = await change(
+      computer.client,
+      project.id,
+    );
+    notifyListeners();
   }
 
   Future<void> loadOlder() async {
@@ -454,8 +516,9 @@ class DeckMobileState extends ChangeNotifier {
 
   Future<void> enqueueMessage(
     String text,
-    List<AttachmentDraft> attachments,
-  ) async {
+    List<AttachmentDraft> attachments, {
+    String taskId = '',
+  }) async {
     final computer = activeComputer;
     final project = activeProject;
     if (computer == null || project == null) return;
@@ -465,6 +528,7 @@ class DeckMobileState extends ChangeNotifier {
       projectId: project.id,
       text: text,
       attachments: attachments,
+      taskId: taskId,
     );
     notifyListeners();
     unawaited(_drainProject(computer, project.id));
@@ -939,6 +1003,11 @@ class DeckMobileState extends ChangeNotifier {
         }
         unawaited(_drainProject(computer, event.projectId));
       }
+    } else if (event.event == 'tasks:changed' && event.data is Map) {
+      chat.board = RemoteTaskBoard.fromJson(
+        (event.data as Map).cast<String, Object?>(),
+      );
+      chat.boardError = '';
     } else if (event.event == 'question:request' && event.data is Map) {
       final question = RemoteQuestionRequest.fromJson(
         (event.data as Map).cast<String, Object?>(),
@@ -967,7 +1036,7 @@ class DeckMobileState extends ChangeNotifier {
     final activeConversationIsVisible =
         activeComputerId == computer.id &&
         computer.activeProjectId == projectId &&
-        tabIndex == 0;
+        tabIndex <= 1; // Chat or Tasks
     if (!shouldShowAgentFinishedNotification(
       wasBusy: wasBusy,
       isBusy: isBusy,
@@ -1172,6 +1241,7 @@ class DeckMobileState extends ChangeNotifier {
         attachments: attachments,
         clientMessageId: message.id,
         force: force,
+        taskId: message.taskId,
       );
       await outbox.remove(message.id);
     } on RemoteTransferCancelled {

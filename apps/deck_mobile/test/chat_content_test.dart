@@ -93,7 +93,7 @@ void main() {
       ),
     );
     expect(find.byType(SelectionArea), findsOneWidget);
-    await tester.tap(find.byTooltip('Copy message'));
+    await tester.tap(find.bySemanticsLabel('Copy message'));
     await tester.pump();
     expect(clipboard, contains('Hello'));
     expect(clipboard, contains('Second paragraph'));
@@ -101,9 +101,8 @@ void main() {
     await tester.tap(find.byTooltip('Copy code'));
     await tester.pump();
     expect(clipboard?.trim(), 'echo hello');
-    await tester.tap(find.byTooltip('Message options'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Copy Markdown'));
+    // A long press copies the Markdown source.
+    await tester.longPress(find.bySemanticsLabel('Copy message'));
     await tester.pumpAndSettle();
     expect(clipboard, markdown);
   });

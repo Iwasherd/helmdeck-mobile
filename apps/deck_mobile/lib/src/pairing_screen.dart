@@ -166,7 +166,7 @@ class _PairingScreenState extends State<PairingScreen> {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: widget.state.status == 'Connected'
-                              ? const Color(0xff2ea66b)
+                              ? Theme.of(context).colorScheme.tertiary
                               : colors.error,
                         ),
                       ),

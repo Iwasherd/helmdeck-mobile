@@ -495,6 +495,80 @@ class RemoteGitChange {
   final String branch;
 }
 
+/// A task the agent put on the board of a project.
+class RemoteTask {
+  const RemoteTask({
+    required this.id,
+    required this.title,
+    this.key = '',
+    this.url = '',
+    this.summary = '',
+    this.steps = const [],
+    this.step = 0,
+    this.state = 'active',
+    this.pinned = false,
+    this.messageCount = 0,
+  });
+
+  factory RemoteTask.fromJson(Map<String, Object?> json) => RemoteTask(
+    id: json['id'] as String? ?? '',
+    key: json['key'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    url: json['url'] as String? ?? '',
+    summary: json['summary'] as String? ?? '',
+    steps: (json['steps'] as List? ?? const []).whereType<String>().toList(),
+    step: (json['step'] as num?)?.toInt() ?? 0,
+    state: json['state'] as String? ?? 'active',
+    pinned: json['pinned'] == true,
+    messageCount: (json['messageCount'] as num?)?.toInt() ?? 0,
+  );
+
+  final String id;
+
+  /// Tracker key, empty for a task without a ticket.
+  final String key;
+  final String title;
+  final String url;
+  final String summary;
+  final List<String> steps;
+
+  /// Index of the current step in [steps].
+  final int step;
+
+  /// `active`, `waiting` (for another person) or `done`.
+  final String state;
+  final bool pinned;
+  final int messageCount;
+
+  bool get done => state == 'done';
+  bool get waiting => state == 'waiting';
+  bool get lastStep => step >= steps.length - 1;
+  String get label => key.isEmpty ? title : key;
+  String get stepName => step < steps.length ? steps[step] : '';
+}
+
+class RemoteTaskBoard {
+  const RemoteTaskBoard({this.tasks = const [], this.currentTaskId = ''});
+
+  factory RemoteTaskBoard.fromJson(Map<String, Object?> json) =>
+      RemoteTaskBoard(
+        tasks: (json['tasks'] as List? ?? const [])
+            .whereType<Map>()
+            .map((row) => RemoteTask.fromJson(row.cast<String, Object?>()))
+            .toList(),
+        currentTaskId: json['currentTaskId'] as String? ?? '',
+      );
+
+  final List<RemoteTask> tasks;
+
+  /// The task the current agent turn belongs to.
+  final String currentTaskId;
+
+  RemoteTask? get pinned => tasks.where((task) => task.pinned).firstOrNull;
+  RemoteTask? byId(String id) =>
+      tasks.where((task) => task.id == id).firstOrNull;
+}
+
 class ChatRecord {
   const ChatRecord(this.raw);
 

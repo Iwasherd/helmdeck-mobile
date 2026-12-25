@@ -220,6 +220,9 @@ class _WhisperServiceControlState extends State<WhisperServiceControl> {
   bool get running => status?['running'] == true;
   bool get starting => status?['starting'] == true;
 
+  /// Whisper is not used in this mode, so there is nothing to start.
+  bool get openAi => status?['engine'] == 'openai';
+
   @override
   void initState() {
     super.initState();
@@ -268,6 +271,7 @@ class _WhisperServiceControlState extends State<WhisperServiceControl> {
     if (error != null) return error!;
     final current = status;
     if (current == null) return 'Checking…';
+    if (openAi) return 'The computer sends speech to OpenAI';
     if (current['local'] == false) {
       return 'The computer uses a remote Whisper service';
     }
@@ -306,7 +310,9 @@ class _WhisperServiceControlState extends State<WhisperServiceControl> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Whisper on computer',
+                  openAi
+                      ? 'OpenAI · ChatGPT subscription'
+                      : 'Whisper on computer',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 2),
@@ -324,7 +330,7 @@ class _WhisperServiceControlState extends State<WhisperServiceControl> {
               padding: EdgeInsets.symmetric(horizontal: 14),
               child: CupertinoActivityIndicator(),
             )
-          else
+          else if (!openAi)
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               onPressed: canToggle ? toggle : null,

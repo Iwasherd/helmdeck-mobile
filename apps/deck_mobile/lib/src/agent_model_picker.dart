@@ -22,7 +22,7 @@ class AgentModelButton extends StatelessWidget {
     return CupertinoButton(
       key: const ValueKey('choose-agent-model'),
       padding: const EdgeInsets.symmetric(horizontal: 7),
-      minimumSize: const Size(0, 30),
+      minimumSize: const Size(0, 44),
       onPressed: !enabled
           ? null
           : () => showModalBottomSheet<void>(
@@ -38,18 +38,16 @@ class AgentModelButton extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(CupertinoIcons.slider_horizontal_3, size: 14),
-          const SizedBox(width: 6),
           Flexible(
             child: Text(
-              'Model: ${project.selectedModel.isEmpty ? 'Default' : project.selectedModel}',
+              project.selectedModel.isEmpty ? 'Default' : project.selectedModel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12),
+              style: const TextStyle(fontSize: 15),
             ),
           ),
-          const SizedBox(width: 4),
-          const Icon(CupertinoIcons.chevron_up_chevron_down, size: 10),
+          const SizedBox(width: 5),
+          const Icon(CupertinoIcons.chevron_right, size: 13),
         ],
       ),
     );

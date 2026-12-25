@@ -338,6 +338,75 @@ Future<void> copyChatText(BuildContext context, String text) async {
   }
 }
 
+/// Tasks that the agent put on the board; the Tasks tab holds the live state.
+class _TaskBlock extends StatelessWidget {
+  const _TaskBlock({required this.source});
+
+  final String source;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    var tasks = const <RemoteTask>[];
+    try {
+      final value = jsonDecode(source);
+      final rows = value is Map ? value['tasks'] : value;
+      if (rows is List) {
+        tasks = RemoteTaskBoard.fromJson({
+          'tasks': rows,
+        }).tasks.where((task) => task.label.isNotEmpty).toList();
+      }
+    } on FormatException {
+      // The answer is not complete yet.
+    }
+    if (tasks.isEmpty) {
+      return Text('Updating tasks…', style: theme.textTheme.bodySmall);
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'On the task board',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          for (final task in tasks)
+            Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    if (task.key.isNotEmpty)
+                      TextSpan(
+                        text: '${task.key}  ',
+                        style: TextStyle(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    TextSpan(text: task.title),
+                  ],
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CodeBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => true;
@@ -357,6 +426,9 @@ class _CodeBuilder extends MarkdownElementBuilder {
         source: text,
         onCopy: () => copyChatText(context, text),
       );
+    }
+    if (classes.contains('language-tasks')) {
+      return _TaskBlock(source: text);
     }
     if (classes.contains('language-mermaid')) {
       return MermaidDiagram(

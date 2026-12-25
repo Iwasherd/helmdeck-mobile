@@ -45,4 +45,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(result?.localeId, 'ru_RU');
   });
+
+  testWidgets('names OpenAI and offers no Whisper start when it is selected', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WhisperServiceControl(
+            rpc: (method, [params = const {}]) async => {
+              'engine': 'openai',
+              'local': true,
+              'running': false,
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('OpenAI · ChatGPT subscription'), findsOneWidget);
+    expect(find.text('Start'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
