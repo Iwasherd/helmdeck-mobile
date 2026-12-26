@@ -30,8 +30,8 @@ end-to-end encrypted relay protocol and does not embed the desktop web UI.
 - **Diagrams and widgets**: Mermaid diagrams (flowcharts, sequence diagrams, and
   more) and interactive ```` ```widget ```` blocks render on the phone. Mermaid is
   bundled and runs locally, so diagram text is never sent to a rendering service.
-- **Voice dictation** streamed to the speech-to-text (Whisper) service running on
-  your computer, with a language picker.
+- **Voice dictation** through your computer on the ChatGPT subscription, with a
+  language picker.
 - **Projects and worktrees**: list projects, add an existing folder, create a new
   project, and create git worktrees from the phone.
 - **Files and Changes tabs**: browse project files and review git status and diffs.

@@ -7,8 +7,8 @@ import 'package:record/record.dart';
 
 typedef DeckRpc = Future<JsonMap> Function(String method, [JsonMap params]);
 
-/// Whisper language codes offered for dictation. An empty code means auto-detect.
-const whisperLanguages = <(String, String)>[
+/// Language codes offered for dictation. An empty code means auto-detect.
+const dictationLanguages = <(String, String)>[
   ('ru', 'Russian'),
   ('en', 'English'),
   ('uk', 'Ukrainian'),
@@ -25,8 +25,8 @@ const whisperLanguages = <(String, String)>[
   ('ko', 'Korean'),
 ];
 
-/// Maps a stored dictation locale (older builds stored `ru-RU`) to a Whisper code.
-String whisperLanguageFor(String? localeId) {
+/// Maps a stored dictation locale (older builds stored `ru-RU`) to a language code.
+String dictationLanguageFor(String? localeId) {
   final clean = localeId?.trim() ?? '';
   if (clean.isEmpty) return '';
   return clean.split(RegExp('[-_]')).first.toLowerCase();
@@ -84,9 +84,9 @@ abstract class DictationEngine {
   Future<void> cancel();
 }
 
-/// Streams 16 kHz mono PCM to the local Whisper service through Helmdeck.
-class DeckWhisperDictation implements DictationEngine {
-  DeckWhisperDictation(this.rpc, {AudioRecorder Function()? recorderFactory})
+/// Streams 16 kHz mono PCM to Helmdeck on the computer, which recognizes it.
+class DeckDictation implements DictationEngine {
+  DeckDictation(this.rpc, {AudioRecorder Function()? recorderFactory})
     : _recorderFactory = recorderFactory ?? AudioRecorder.new;
 
   static const pushInterval = Duration(milliseconds: 250);

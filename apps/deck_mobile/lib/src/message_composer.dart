@@ -55,7 +55,7 @@ class _MessageComposerState extends State<MessageComposer> {
   @override
   void initState() {
     super.initState();
-    dictation = widget.dictation ?? DeckWhisperDictation(widget.state.deckRpc);
+    dictation = widget.dictation ?? DeckDictation(widget.state.deckRpc);
   }
 
   @override
@@ -233,7 +233,7 @@ class _MessageComposerState extends State<MessageComposer> {
     setState(() => voicePressed = true);
     try {
       await dictation.start(
-        language: whisperLanguageFor(widget.state.dictationLocaleId),
+        language: dictationLanguageFor(widget.state.dictationLocaleId),
         onUpdate: (spoken, status) {
           if (!mounted || session != voiceSession) return;
           showDictationText(spoken);
@@ -298,13 +298,12 @@ class _MessageComposerState extends State<MessageComposer> {
       final choice = await showDictationLanguagePicker(
         context,
         locales: [
-          for (final (id, name) in whisperLanguages)
+          for (final (id, name) in dictationLanguages)
             DictationLocaleOption(id: id, name: name),
         ],
         selectedLocaleId: widget.state.dictationLocaleId == null
             ? null
-            : whisperLanguageFor(widget.state.dictationLocaleId),
-        header: WhisperServiceControl(rpc: widget.state.deckRpc),
+            : dictationLanguageFor(widget.state.dictationLocaleId),
       );
       if (choice == null) return;
       await widget.state.setDictationLocale(choice.localeId);
@@ -315,7 +314,7 @@ class _MessageComposerState extends State<MessageComposer> {
   }
 
   String get dictationLanguageBadge {
-    final language = whisperLanguageFor(widget.state.dictationLocaleId);
+    final language = dictationLanguageFor(widget.state.dictationLocaleId);
     return language.isEmpty ? 'AUTO' : language.toUpperCase();
   }
 

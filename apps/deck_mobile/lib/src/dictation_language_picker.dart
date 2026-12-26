@@ -1,9 +1,5 @@
-import 'dart:async';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-
-import 'deck_dictation.dart';
 
 class DictationLocaleOption {
   const DictationLocaleOption({required this.id, required this.name});
@@ -23,7 +19,6 @@ Future<DictationLanguageChoice?> showDictationLanguagePicker(
   required List<DictationLocaleOption> locales,
   required String? selectedLocaleId,
   DictationLocaleOption? systemLocale,
-  Widget? header,
 }) {
   return showModalBottomSheet<DictationLanguageChoice>(
     context: context,
@@ -34,7 +29,6 @@ Future<DictationLanguageChoice?> showDictationLanguagePicker(
       locales: locales,
       selectedLocaleId: selectedLocaleId,
       systemLocale: systemLocale,
-      header: header,
     ),
   );
 }
@@ -44,13 +38,11 @@ class _DictationLanguageSheet extends StatefulWidget {
     required this.locales,
     required this.selectedLocaleId,
     required this.systemLocale,
-    this.header,
   });
 
   final List<DictationLocaleOption> locales;
   final String? selectedLocaleId;
   final DictationLocaleOption? systemLocale;
-  final Widget? header;
 
   @override
   State<_DictationLanguageSheet> createState() =>
@@ -100,11 +92,6 @@ class _DictationLanguageSheetState extends State<_DictationLanguageSheet> {
               ],
             ),
           ),
-          if (widget.header != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: widget.header,
-            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: CupertinoSearchTextField(
@@ -157,7 +144,8 @@ class _DictationLanguageSheetState extends State<_DictationLanguageSheet> {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'The selected language is used for the next recording.',
+                    'Your computer sends the speech to OpenAI. '
+                    'The language is used for the next recording.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -197,147 +185,6 @@ class _LanguageRow extends StatelessWidget {
           ? Icon(CupertinoIcons.checkmark, color: colors.primary, size: 20)
           : const SizedBox(width: 20),
       onTap: onTap,
-    );
-  }
-}
-
-/// Shows whether the computer's Whisper service runs and lets the user start or stop it.
-class WhisperServiceControl extends StatefulWidget {
-  const WhisperServiceControl({required this.rpc, super.key});
-
-  final DeckRpc rpc;
-
-  @override
-  State<WhisperServiceControl> createState() => _WhisperServiceControlState();
-}
-
-class _WhisperServiceControlState extends State<WhisperServiceControl> {
-  Map<String, Object?>? status;
-  String? error;
-  bool busy = false;
-  Timer? poll;
-
-  bool get running => status?['running'] == true;
-  bool get starting => status?['starting'] == true;
-
-  /// Whisper is not used in this mode, so there is nothing to start.
-  bool get openAi => status?['engine'] == 'openai';
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(refresh());
-  }
-
-  @override
-  void dispose() {
-    poll?.cancel();
-    super.dispose();
-  }
-
-  Future<void> refresh() async {
-    try {
-      final next = await widget.rpc('stt.status');
-      if (!mounted) return;
-      setState(() {
-        status = next;
-        error = null;
-      });
-      if (next['starting'] == true) {
-        poll ??= Timer.periodic(const Duration(seconds: 2), (_) => refresh());
-      } else {
-        poll?.cancel();
-        poll = null;
-      }
-    } catch (err) {
-      if (mounted) setState(() => error = err.toString());
-    }
-  }
-
-  Future<void> toggle() async {
-    setState(() => busy = true);
-    try {
-      final next = await widget.rpc(running ? 'stt.stop' : 'stt.start');
-      if (mounted) setState(() => status = next);
-      await refresh();
-    } catch (err) {
-      if (mounted) setState(() => error = err.toString());
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  String get detail {
-    if (error != null) return error!;
-    final current = status;
-    if (current == null) return 'Checking…';
-    if (openAi) return 'The computer sends speech to OpenAI';
-    if (current['local'] == false) {
-      return 'The computer uses a remote Whisper service';
-    }
-    if (starting) return 'Starting…';
-    if (!running) return 'Stopped · GPU memory is free · dictation starts it';
-    final stopAt = DateTime.tryParse(current['idleStopAt'] as String? ?? '');
-    final minutes = (current['idleMinutes'] as num?)?.toInt() ?? 30;
-    if (stopAt == null) return 'Running · stops after $minutes min without use';
-    final local = stopAt.toLocal();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    return 'Running · stops at $hh:$mm if unused';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final canToggle =
-        !busy && !starting && status != null && status?['local'] != false;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            CupertinoIcons.waveform,
-            size: 20,
-            color: running ? colors.primary : colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  openAi
-                      ? 'OpenAI · ChatGPT subscription'
-                      : 'Whisper on computer',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detail,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (busy || starting)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 14),
-              child: CupertinoActivityIndicator(),
-            )
-          else if (!openAi)
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              onPressed: canToggle ? toggle : null,
-              child: Text(running ? 'Stop' : 'Start'),
-            ),
-        ],
-      ),
     );
   }
 }

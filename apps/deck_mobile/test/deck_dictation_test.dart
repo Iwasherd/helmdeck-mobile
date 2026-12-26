@@ -2,12 +2,12 @@ import 'package:deck_mobile/src/deck_dictation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('maps stored locales to Whisper language codes', () {
-    expect(whisperLanguageFor(null), '');
-    expect(whisperLanguageFor(''), '');
-    expect(whisperLanguageFor('ru-RU'), 'ru');
-    expect(whisperLanguageFor('en_US'), 'en');
-    expect(whisperLanguageFor('uk'), 'uk');
+  test('maps stored locales to language codes', () {
+    expect(dictationLanguageFor(null), '');
+    expect(dictationLanguageFor(''), '');
+    expect(dictationLanguageFor('ru-RU'), 'ru');
+    expect(dictationLanguageFor('en_US'), 'en');
+    expect(dictationLanguageFor('uk'), 'uk');
   });
 
   test('joins final phrases in order and shows the live draft last', () {

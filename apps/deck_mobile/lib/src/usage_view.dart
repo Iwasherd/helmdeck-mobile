@@ -97,6 +97,7 @@ String usageLimitNotice(Map<String, Object?> status) {
       ? <(String, UsageMap)>[
           ('Claude', usageMap(status['claude'])),
           ('Codex', usageMap(status['codex'])),
+          ('Grok', usageMap(status['grok'])),
         ]
       : <(String, UsageMap)>[('Claude', status)];
   final notices = <String>[];
@@ -139,12 +140,13 @@ List<UsageMap> usageLimitWindows(
       ...usageMap(claude['sevenDay']),
     });
   }
-  if (engine.isEmpty || engine == 'codex') {
-    final codex = usageMap(status['codex']);
-    for (final window in usageRows(codex['windows'])) {
+  for (final provider in ['codex', 'grok']) {
+    if (engine.isNotEmpty && engine != provider) continue;
+    final limits = usageMap(status[provider]);
+    for (final window in usageRows(limits['windows'])) {
       rows.add(<String, Object?>{
-        'provider': 'codex',
-        'planType': codex['planType'],
+        'provider': provider,
+        'planType': limits['planType'],
         ...window,
       });
     }
@@ -369,12 +371,10 @@ class _UsageScreenState extends State<UsageScreen> {
                   child: _SelectBox(
                     value: _engine,
                     items: const [
-                      DropdownMenuItem(
-                        value: '',
-                        child: Text('Claude + Codex'),
-                      ),
+                      DropdownMenuItem(value: '', child: Text('All agents')),
                       DropdownMenuItem(value: 'claude', child: Text('Claude')),
                       DropdownMenuItem(value: 'codex', child: Text('Codex')),
+                      DropdownMenuItem(value: 'grok', child: Text('Grok')),
                     ],
                     onChanged: (value) => _setFilter(engine: value ?? ''),
                   ),

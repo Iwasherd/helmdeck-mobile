@@ -237,6 +237,14 @@ class _LimitsSheetState extends State<LimitsSheet> {
       final limits = widget.state.activeComputer?.limits ?? const {};
       final project = widget.state.activeProject;
       final current = project == null ? '' : projectEngine(project);
+      // Grok is there only with a sign-in; Google AI has no data at all.
+      final providers = [
+        for (final engine in ['claude', 'codex', 'grok'])
+          if (engine != 'grok' ||
+              usageLimitWindows(limits, engine: engine).isNotEmpty)
+            engine,
+      ];
+      if (providers.remove(current)) providers.insert(0, current);
       final notice = error.isNotEmpty ? error : usageLimitNotice(limits);
       return SafeArea(
         child: SingleChildScrollView(
@@ -255,21 +263,15 @@ class _LimitsSheetState extends State<LimitsSheet> {
                   child: CupertinoActivityIndicator(),
                 ),
               if (limits.isNotEmpty)
-                for (final engine in [
-                  if (current == 'codex') ...[
-                    'codex',
-                    'claude',
-                  ] else ...[
-                    'claude',
-                    'codex',
-                  ],
-                ])
+                for (final engine in providers)
                   _ProviderLimits(
                     engine: engine,
                     current: engine == current,
                     windows: usageLimitWindows(limits, engine: engine),
                   ),
-              if (current == 'grok' || current == 'google')
+              if (limits.isNotEmpty &&
+                  current.isNotEmpty &&
+                  !providers.contains(current))
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
                   child: Text(
@@ -317,7 +319,9 @@ class _ProviderLimits extends StatelessWidget {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
-    final prefix = engine == 'claude' ? 'Claude ' : 'Codex ';
+    final prefix = engine == 'claude'
+        ? 'Claude '
+        : '${agentEngineLabel(engine)} ';
     final now = DateTime.now();
     final known = windows.where((row) => row['utilization'] != null).toList();
     return Container(

@@ -19,11 +19,21 @@ const JsonMap _limits = {
   },
 };
 
+const JsonMap _withGrok = {
+  ..._limits,
+  'grok': {
+    'windows': [
+      {'id': 'grok:period', 'label': 'Grok 7-day', 'utilization': 3},
+    ],
+  },
+};
+
 void main() {
   test('shows the window that blocks the agent first', () {
     expect(tightestLimit(_limits, 'claude'), 41);
     expect(tightestLimit(_limits, 'codex'), 9);
     expect(tightestLimit(_limits, 'grok'), isNull);
+    expect(tightestLimit(_withGrok, 'grok'), 3);
     expect(tightestLimit(const {}, 'claude'), isNull);
   });
 
@@ -60,6 +70,37 @@ void main() {
     expect(await state.usageLimits(), _limits);
   });
 
+  testWidgets('shows Grok first in a Grok project', (tester) async {
+    Future<void> open(JsonMap limits) async {
+      final state = FakeHomeState(
+        FakeClient((_, _) => limits),
+        project: const RemoteProject(
+          id: 'p',
+          name: 'P',
+          dir: '/p',
+          engine: 'grok',
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          home: Scaffold(body: LimitsSheet(state: state)),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open(_withGrok);
+    expect(find.text('3%'), findsOne);
+    expect(find.textContaining('does not report'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Grok')).dy,
+      lessThan(tester.getTopLeft(find.text('Claude Code')).dy),
+    );
+    await open(_limits); // an older desktop
+    expect(find.text('Grok does not report its limits.'), findsOne);
+  });
+
   testWidgets('opens the limits of both providers from the header ring', (
     tester,
   ) async {
@@ -85,6 +126,8 @@ void main() {
     expect(find.text('41%'), findsOne);
     expect(find.text('95%'), findsOne);
     expect(find.text('Spark 5-hour'), findsOne);
+    expect(find.textContaining('Claude 5-hour'), findsNothing);
+    expect(find.textContaining('does not report'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }
