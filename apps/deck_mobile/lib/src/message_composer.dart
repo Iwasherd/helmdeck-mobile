@@ -217,7 +217,8 @@ class _MessageComposerState extends State<MessageComposer> {
       HapticFeedback.lightImpact();
       text.clear();
       attachments.clear();
-      focusNode.requestFocus();
+      // The answer matters now, so give it the whole screen.
+      focusNode.unfocus();
     } catch (error) {
       showError(error.toString());
     } finally {
@@ -347,168 +348,174 @@ class _MessageComposerState extends State<MessageComposer> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final queue = widget.state.activeOutbox;
-    return Container(
-      color: colors.surface.withValues(alpha: 0.96),
-      child: SafeArea(
-        top: false,
-        bottom: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (queue.isNotEmpty) _OutboxStrip(state: widget.state),
-            if (attachments.isNotEmpty)
-              SizedBox(
-                height: 64,
-                child: ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: attachments.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final attachment = attachments[index];
-                    return _AttachmentChip(
-                      attachment: attachment,
-                      onRemove: () =>
-                          setState(() => attachments.removeAt(index)),
-                    );
-                  },
+    // The buttons belong to the text field: they must not hide the keyboard.
+    return TextFieldTapRegion(
+      child: Container(
+        color: colors.surface.withValues(alpha: 0.96),
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (queue.isNotEmpty) _OutboxStrip(state: widget.state),
+              if (attachments.isNotEmpty)
+                SizedBox(
+                  height: 64,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: attachments.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final attachment = attachments[index];
+                      return _AttachmentChip(
+                        attachment: attachment,
+                        onRemove: () =>
+                            setState(() => attachments.removeAt(index)),
+                      );
+                    },
+                  ),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 50),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainer,
-                  borderRadius: BorderRadius.circular(25),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    CompositedTransformTarget(
-                      link: attachmentMenuLink,
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.only(left: 5, right: 1),
-                        minimumSize: const Size(45, 48),
-                        onPressed: showAttachmentMenu,
-                        child: Icon(
-                          CupertinoIcons.plus,
-                          size: 25,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: text,
-                        focusNode: focusNode,
-                        minLines: 1,
-                        maxLines: 7,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodyLarge?.copyWith(fontSize: 17),
-                        textCapitalization: TextCapitalization.sentences,
-                        keyboardType: TextInputType.multiline,
-                        decoration: InputDecoration(
-                          hintText: widget.state.activeEngineSwitching
-                              ? 'Switching agent…'
-                              : widget.state.activeAgentState.busy
-                              ? 'Message will be queued'
-                              : widget.task == null
-                              ? 'Message'
-                              : 'Message about ${widget.task!.label}',
-                          filled: false,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.fromLTRB(
-                            2,
-                            13,
-                            3,
-                            12,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainer,
+                    borderRadius: BorderRadius.circular(25),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      CompositedTransformTarget(
+                        link: attachmentMenuLink,
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.only(left: 5, right: 1),
+                          minimumSize: const Size(45, 48),
+                          onPressed: showAttachmentMenu,
+                          child: Icon(
+                            CupertinoIcons.plus,
+                            size: 25,
+                            color: colors.onSurfaceVariant,
                           ),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
                         ),
                       ),
-                    ),
-                    _DictationButton(
-                      label: dictationLanguageBadge,
-                      pressed: voicePressed,
-                      listening: voiceListening,
-                      enabled: !sending && !widget.state.activeEngineSwitching,
-                      onStart: startDictation,
-                      onStop: stopDictation,
-                      onChooseLanguage: chooseDictationLanguage,
-                    ),
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: text,
-                      builder: (context, value, _) {
-                        final hasContent =
-                            value.text.trim().isNotEmpty ||
-                            attachments.isNotEmpty;
-                        return AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
-                          switchInCurve: Curves.easeOutBack,
-                          switchOutCurve: Curves.easeIn,
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: ScaleTransition(
-                                  scale: animation,
-                                  child: child,
-                                ),
-                              ),
-                          child: hasContent || voicePressed || sending
-                              ? Padding(
-                                  key: const ValueKey('send'),
-                                  padding: const EdgeInsets.fromLTRB(
-                                    0,
-                                    7,
-                                    7,
-                                    7,
+                      Expanded(
+                        child: TextField(
+                          controller: text,
+                          focusNode: focusNode,
+                          minLines: 1,
+                          maxLines: 7,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodyLarge?.copyWith(fontSize: 17),
+                          textCapitalization: TextCapitalization.sentences,
+                          keyboardType: TextInputType.multiline,
+                          decoration: InputDecoration(
+                            hintText: widget.state.activeEngineSwitching
+                                ? 'Switching agent…'
+                                : widget.state.activeAgentState.busy
+                                ? 'Message will be queued'
+                                : widget.task == null
+                                ? 'Message'
+                                : 'Message about ${widget.task!.label}',
+                            filled: false,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.fromLTRB(
+                              2,
+                              13,
+                              3,
+                              12,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                          ),
+                        ),
+                      ),
+                      _DictationButton(
+                        label: dictationLanguageBadge,
+                        pressed: voicePressed,
+                        listening: voiceListening,
+                        enabled:
+                            !sending && !widget.state.activeEngineSwitching,
+                        onStart: startDictation,
+                        onStop: stopDictation,
+                        onChooseLanguage: chooseDictationLanguage,
+                      ),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: text,
+                        builder: (context, value, _) {
+                          final hasContent =
+                              value.text.trim().isNotEmpty ||
+                              attachments.isNotEmpty;
+                          return AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 160),
+                            switchInCurve: Curves.easeOutBack,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                  opacity: animation,
+                                  child: ScaleTransition(
+                                    scale: animation,
+                                    child: child,
                                   ),
-                                  child: CupertinoButton(
-                                    key: const ValueKey('send-message'),
-                                    padding: EdgeInsets.zero,
-                                    minimumSize: const Size(36, 36),
-                                    onPressed:
-                                        !sending &&
-                                            !widget.state.activeEngineSwitching
-                                        ? send
-                                        : null,
-                                    child: Container(
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: colors.primary,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: sending
-                                          ? CupertinoActivityIndicator(
-                                              radius: 9,
-                                              color: colors.onPrimary,
-                                            )
-                                          : Icon(
-                                              CupertinoIcons.arrow_up,
-                                              size: 21,
-                                              color: colors.onPrimary,
-                                            ),
+                                ),
+                            child: hasContent || voicePressed || sending
+                                ? Padding(
+                                    key: const ValueKey('send'),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      0,
+                                      7,
+                                      7,
+                                      7,
                                     ),
+                                    child: CupertinoButton(
+                                      key: const ValueKey('send-message'),
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size(36, 36),
+                                      onPressed:
+                                          !sending &&
+                                              !widget
+                                                  .state
+                                                  .activeEngineSwitching
+                                          ? send
+                                          : null,
+                                      child: Container(
+                                        width: 36,
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: colors.primary,
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: sending
+                                            ? CupertinoActivityIndicator(
+                                                radius: 9,
+                                                color: colors.onPrimary,
+                                              )
+                                            : Icon(
+                                                CupertinoIcons.arrow_up,
+                                                size: 21,
+                                                color: colors.onPrimary,
+                                              ),
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox(
+                                    key: ValueKey('no-send'),
+                                    width: 4,
                                   ),
-                                )
-                              : const SizedBox(
-                                  key: ValueKey('no-send'),
-                                  width: 4,
-                                ),
-                        );
-                      },
-                    ),
-                  ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

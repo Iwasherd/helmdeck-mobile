@@ -1,5 +1,7 @@
 import 'package:deck_mobile/src/chat_view.dart';
 import 'package:deck_mobile/src/home_screen.dart';
+import 'package:deck_mobile/src/keyboard.dart';
+import 'package:deck_mobile/src/message_composer.dart';
 import 'package:deck_mobile/src/message_content.dart';
 import 'package:deck_mobile/src/tasks_view.dart';
 import 'package:deck_remote_core/deck_remote_core.dart';
@@ -15,6 +17,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        builder: hideKeyboardOnTapOutside,
         home: AnimatedBuilder(
           animation: state,
           builder: (_, _) => HomeScreen(state: state),
@@ -131,6 +134,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Status'), findsNothing);
   });
+
+  for (final (name, size, keyboard, buttons) in [
+    ('large', const Size(440, 956), 346.0, true),
+    ('small', const Size(375, 667), 260.0, false),
+  ]) {
+    testWidgets('keeps the message field above the keyboard on a $name phone', (
+      tester,
+    ) async {
+      final state = boardState([
+        taskJson(summary: 'The API is ready.\n\n' * 12),
+      ]);
+      await pumpHome(tester, state);
+      tester.view.physicalSize = size;
+      openTask(tester.element(find.byType(HomeScreen)), state, 't1');
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byType(TaskScreen),
+        matching: find.byType(TextField),
+      );
+      expect(find.text('Known so far'), findsOneWidget);
+
+      await tester.showKeyboard(field);
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.enterText(field, 'line\n' * 8);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byType(MessageComposer).last).bottom,
+        lessThanOrEqualTo(size.height - keyboard),
+      );
+      expect(find.text('Known so far'), findsNothing);
+      expect(find.text('Next step'), buttons ? findsOneWidget : findsNothing);
+
+      // A tap outside hides the keyboard and brings the details back.
+      bool typing() => tester.testTextInput.isVisible;
+      await tester.tap(find.text('Bank filter').last);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(typing(), isFalse);
+      expect(find.text('Known so far'), findsOneWidget);
+
+      await tester.showKeyboard(field);
+      expect(typing(), isTrue);
+      await tester.tap(find.byKey(const ValueKey('send-message')));
+      await tester.pumpAndSettle();
+      expect(state.sent.single.$2, 't1');
+      expect(typing(), isFalse);
+    });
+  }
 
   testWidgets('hides prompts when the desktop does not keep them', (
     tester,

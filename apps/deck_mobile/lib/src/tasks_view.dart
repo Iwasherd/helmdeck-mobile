@@ -444,8 +444,13 @@ class _TaskScreenState extends State<TaskScreen> {
   Widget _header(BuildContext context, RemoteTask task) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    // The keyboard takes the place of the details, and on a small screen also
+    // of the buttons. Otherwise the message field ends up under the keyboard.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final roomy =
+        keyboard == 0 || MediaQuery.sizeOf(context).height - keyboard > 500;
     // The details are open until the task has its own conversation.
-    final open = detailsOpen ?? task.messageCount == 0;
+    final open = keyboard == 0 && (detailsOpen ?? task.messageCount == 0);
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -530,34 +535,35 @@ class _TaskScreenState extends State<TaskScreen> {
                 ),
               ),
             ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              if (task.done)
-                _button('Reopen', () => change({'state': 'active'}))
-              else ...[
-                if (!task.lastStep) ...[
+          if (roomy) const SizedBox(height: 12),
+          if (roomy)
+            Row(
+              children: [
+                if (task.done)
+                  _button('Reopen', () => change({'state': 'active'}))
+                else ...[
+                  if (!task.lastStep) ...[
+                    _button(
+                      'Next step',
+                      () => change({'step': task.step + 1, 'state': 'active'}),
+                      primary: true,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   _button(
-                    'Next step',
-                    () => change({'step': task.step + 1, 'state': 'active'}),
-                    primary: true,
+                    'Done',
+                    () => change({'state': 'done'}),
+                    primary: task.lastStep,
                   ),
                   const SizedBox(width: 8),
+                  _button(
+                    task.pinned ? 'Unpin' : 'Pin',
+                    () => change({'pinned': !task.pinned}),
+                  ),
                 ],
-                _button(
-                  'Done',
-                  () => change({'state': 'done'}),
-                  primary: task.lastStep,
-                ),
-                const SizedBox(width: 8),
-                _button(
-                  task.pinned ? 'Unpin' : 'Pin',
-                  () => change({'pinned': !task.pinned}),
-                ),
               ],
-            ],
-          ),
-          if (!task.done) _actions(task),
+            ),
+          if (roomy && !task.done) _actions(task),
         ],
       ),
     );
@@ -801,6 +807,7 @@ class _PromptSheetState extends State<_PromptSheet> {
         prompt.text.trim().isNotEmpty;
     return SafeArea(
       child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.fromLTRB(
           20,
           0,

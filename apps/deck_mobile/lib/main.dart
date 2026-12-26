@@ -6,6 +6,7 @@ import 'src/agent_notifications.dart';
 import 'src/app_state.dart';
 import 'src/deck_theme.dart';
 import 'src/home_screen.dart';
+import 'src/keyboard.dart';
 import 'src/pairing_screen.dart';
 
 void main() {
@@ -65,6 +66,7 @@ class _DeckMobileAppState extends State<DeckMobileApp>
           themeMode: ThemeMode.system,
           theme: deckTheme(Brightness.light),
           darkTheme: deckTheme(Brightness.dark),
+          builder: hideKeyboardOnTapOutside,
           home: state.restoring
               ? const _LaunchScreen()
               : state.hasComputers
